@@ -13,6 +13,10 @@
 /chocolate/_ref/
 /chocolate/backups/
 
+# ampero-talkbox: patch backups stay on the user's PC
+/ampero/backups/
+*.ampbak.json
+
 # Dados da Hotone: gerar com ampero/make_models.py
 /ampero/models.json
 

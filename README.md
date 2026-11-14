@@ -1,4 +1,20 @@
-# AmperoStompII-MCP
+# ampero-talkbox
+
+> **Unofficial project. Not affiliated with, endorsed by, or supported by Hotone.**
+> This software reads and writes your pedal's memory over USB. You use it at your own risk:
+> any problem with your device, including lost patches or a frozen USB connection, is your responsibility.
+>
+> **비공식 프로젝트입니다. Hotone과 관계가 없고 Hotone이 지원하지 않습니다.**
+> 이 프로그램은 USB로 페달의 메모리를 읽고 씁니다. 패치가 지워지거나 USB 연결이 멈추는 일을 포함해
+> 기기에 생기는 문제는 사용하는 사람이 책임집니다.
+
+ampero-talkbox is a fork of [JuliaNazka/AmperoStompII-MCP](https://github.com/JuliaNazka/AmperoStompII-MCP)
+by Júlia Nazka (GPL-3.0). The protocol work and the original servers below are hers.
+This fork adds a full patch backup first, then more tools on top of it.
+
+---
+
+# AmperoStompII-MCP (upstream README)
 
 Two MCP servers that let Claude control a **Hotone Ampero II Stomp** guitar processor and an
 **M-Vave Chocolate Plus** foot controller, both connected to the PC over USB MIDI.
