@@ -29,6 +29,11 @@ CMD_PATCH = 0x01000000
 CMD_SAVE = 0x05000000
 CMD_CURRENT = 0x00090000
 
+ROUTING_KIND_OFF = 4248
+SPLIT_OFF = 4702
+MIX_OFF = 4703
+ROUTING_SERIAL = 5
+
 
 def inner(cmd: int, payload: bytes | None) -> bytes:
     if payload is None:
@@ -123,6 +128,30 @@ def decode_patch_dump(body: bytes) -> bytes:
     return lzo1x_decompress(body)
 
 
+# Routing lives in the type 6 block (header @4238, data 4246..4786) of the 5072-byte dump.
+# Derived from 108 patches in a device backup (2026-11-14). split_mode / mix_mode are
+# exposed raw (meaning unknown); the rest of the type 6 block is not decoded.
+def parse_routing(p: bytes) -> dict:
+    kind = struct.unpack_from("<H", p, ROUTING_KIND_OFF)[0]
+    mix = p[MIX_OFF]
+    return {"kind": kind, "serial": kind == ROUTING_SERIAL, "split": p[SPLIT_OFF],
+            "mix": None if mix == 0xFF else mix, "split_mode": p[SPLIT_OFF + 2], "mix_mode": p[SPLIT_OFF + 3]}
+
+
+def routing_paths(r: dict) -> dict:
+    a = [f"A{i}" for i in range(1, 7)]
+    b = [f"B{i}" for i in range(1, 7)]
+    if r["serial"]:
+        return {"type": "serial", "chain": a + b}
+    s, m = r["split"], r["mix"]
+    if s > 6 or (m is not None and (m <= s or m > 6)):
+        return {"type": "unknown", "kind": r["kind"], "split": s, "mix": m}
+    end = 6 if m is None else m
+    return {"type": "split_no_mix" if m is None else "split_mix",
+            "split_after": f"A{s}" if s else "input", "mix_after": None if m is None else f"A{m}",
+            "common_before": a[:s], "path_a": a[s:end], "path_b": b, "common_after": a[end:]}
+
+
 def parse_patch(p: bytes) -> dict:
     name = p[34:66].split(b"\0")[0].decode("utf-8", "replace")
     style = p[121:131].split(b"\0")[0].decode("utf-8", "replace")
@@ -134,4 +163,5 @@ def parse_patch(p: bytes) -> dict:
     onoff = [list(p[3849 + 12 * s:3861 + 12 * s]) for s in range(3)]
     scenes = [p[4214 + 8 * s:4222 + 8 * s].split(b"\0")[0].decode("utf-8", "replace") for s in range(3)]
     return {"index": p[0], "name": name, "style": style, "order": order, "modules": modules,
-            "codes": codes, "params": params, "onoff": onoff, "scene_names": scenes}
+            "codes": codes, "params": params, "onoff": onoff, "scene_names": scenes,
+            "routing": parse_routing(p)}

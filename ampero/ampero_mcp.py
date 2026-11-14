@@ -376,12 +376,23 @@ def _find_model(name: str, module: str | None = None) -> dict:
 @mcp.tool()
 def read_patch() -> dict:
     """Lê o patch atual da pedaleira: nome, cena atual, e cada slot (A1-B6) com módulo, modelo,
-    liga/desliga e valores dos knobs na cena atual (ao vivo, incluindo edições ainda não salvas)."""
+    liga/desliga e valores dos knobs na cena atual (ao vivo, incluindo edições ainda não salvas).
+
+    "routing" shows where the signal splits and merges: serial, or split_mix / split_no_mix with
+    common_before, path_a, path_b and common_after (path B is the whole B row; split_no_mix means the
+    two paths are not merged back together; output jack assignment is unverified). Read knob values
+    together with routing: a value such as reverb mix 100 on one path can be intentional, so ask the
+    user before "fixing" it."""
     idx, p = _current_patch()
     scene = _current_scene()
+    routing = hotone.routing_paths(p["routing"])
+    if routing["type"] in ("split_mix", "split_no_mix"):
+        routing["split_mode"] = p["routing"]["split_mode"]
+        routing["mix_mode"] = p["routing"]["mix_mode"]
     return {
         "patch": _patch_label(idx), "name": p["name"], "style": p["style"],
         "scene": scene + 1, "scene_names": p["scene_names"],
+        "routing": routing,
         "slots": [_slot_info(p, pos, scene) for pos in range(12)],
     }
 

@@ -285,7 +285,8 @@ def describe(plain: bytes, scene: int = 0, db: "dict | None" = None) -> dict:
         else:
             info.update(module=mod, model=code, on=on)
         slots.append(info)
-    return {"name": p["name"], "style": p["style"], "scene_names": p["scene_names"], "slots": slots}
+    return {"name": p["name"], "style": p["style"], "scene_names": p["scene_names"],
+            "routing": hotone.routing_paths(p["routing"]), "slots": slots}
 
 
 # ---------- CLI ----------
@@ -310,6 +311,25 @@ def _cmd_backup(args) -> int:
     return 0
 
 
+def _fmt_routing(r: dict) -> str:
+    def rng(xs):
+        return f"{xs[0]}-{xs[-1]}" if len(xs) == 6 else " ".join(xs)
+    t = r["type"]
+    if t == "serial":
+        return "routing: serial (A1-A6 -> B1-B6)"
+    if t == "unknown":
+        return f"routing: unknown (kind={r['kind']}, split={r['split']}, mix={r['mix']})"
+    head = f"split after {r['split_after']}, " + (f"mix after {r['mix_after']}" if t == "split_mix" else "no mix")
+    parts = [head]
+    if r["common_before"]:
+        parts.append("common " + " ".join(r["common_before"]))
+    parts.append("path A " + " ".join(r["path_a"]))
+    parts.append("path B " + rng(r["path_b"]))
+    if r["common_after"]:
+        parts.append("after " + " ".join(r["common_after"]))
+    return "routing: " + " | ".join(parts)
+
+
 def _cmd_show(args) -> int:
     data = load_backup(args.file)
     idx = parse_patch_ref(args.patch)
@@ -323,6 +343,7 @@ def _cmd_show(args) -> int:
     src = "edit buffer" if args.edit_buffer else "stored"
     print(f"{label(idx)} {d['name']!r} style={d['style']!r} ({src}, scene {args.scene})")
     print("scenes: " + ", ".join(repr(s) for s in d["scene_names"]))
+    print(_fmt_routing(d["routing"]))
     for s in d["slots"]:
         if s["module"] is None:
             print(f"  {s['slot']:>2}  -")
