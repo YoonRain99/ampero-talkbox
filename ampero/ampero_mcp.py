@@ -506,6 +506,12 @@ def _current_scene() -> int:
     return _u32_reply(_request(hotone.CMD_SCENE))
 
 
+def _range_text(w: dict) -> str:
+    """'min~max (default)' for a knob; ' option' is appended when type != 0 (list or switch)."""
+    text = f"{w['min']:g}~{w['max']:g} ({w['default']:g})"
+    return text + " option" if w.get("type") != 0 else text
+
+
 def _slot_info(p: dict, pos: int, scene: int) -> dict:
     sid = p["order"][pos]
     mod, code = p["modules"][sid], p["codes"][sid]
@@ -518,6 +524,7 @@ def _slot_info(p: dict, pos: int, scene: int) -> dict:
     if model:
         vals = p["params"][scene][sid]
         info["params"] = {w["name"]: round(vals[w["id"]], 2) for w in model["params"]}
+        info["ranges"] = {w["name"]: _range_text(w) for w in model["params"]}
     return info
 
 
@@ -552,7 +559,10 @@ def read_patch() -> dict:
     common_before, path_a, path_b and common_after (path B is the whole B row; split_no_mix means the
     two paths are not merged back together; output jack assignment is unverified). Read knob values
     together with routing: a value such as reverb mix 100 on one path can be intentional, so ask the
-    user before "fixing" it."""
+    user before "fixing" it.
+
+    Each slot has "ranges" ("min~max (default)", plus " option" for list/switch knobs): check it before
+    sending a value. Units are not in the data, so judge scale from the default."""
     idx, p = _current_patch()
     scene = _current_scene()
     routing = hotone.routing_paths(p["routing"])
@@ -827,14 +837,17 @@ def save_patch(slot: str | None = None, name: str | None = None) -> str:
 @_serialized
 def list_models(module: str | None = None, search: str | None = None) -> list[str]:
     """Lista modelos de efeito. module: DYN, FREQ, WAH, DRV, AMP, PRE AMP, CAB, IR, EQ, MOD, DLY, RVB, ...;
-    search filtra pelo nome. Mostra os knobs de cada um."""
+    search filtra pelo nome. Mostra os knobs de cada um.
+
+    Each knob is shown as "name min~max (default)", plus " option" for list/switch knobs. Check the range
+    before sending a value; units are not in the data, so judge scale from the default."""
     rows = []
     for m in _db["models"]:
         if module and MODULE_NAME[m["module"]].lower() != module.lower():
             continue
         if search and search.lower() not in m["name"].lower():
             continue
-        knobs = ", ".join(w["name"] for w in m["params"])
+        knobs = ", ".join(f"{w['name']} {_range_text(w)}" for w in m["params"])
         rows.append(f"{MODULE_NAME[m['module']]} | {m['name']} | {knobs}")
     return rows[:200]
 
