@@ -7,6 +7,7 @@ O editor Ampero II pode ficar aberto ao mesmo tempo.
 """
 from __future__ import annotations
 
+import functools
 import json
 import os
 import re
@@ -38,7 +39,8 @@ PORT_HINT = "Ampero"
 VERIFIED_FIRMWARE = ("2.5.0",)
 FIRMWARE = os.environ.get("AMPERO_FIRMWARE", "").strip()
 CHANNEL = int(os.environ.get("AMPERO_CHANNEL", "5")) - 1  # Input Channel (USB) da Stomp
-_lock = threading.Lock()
+# Reentrant: a tool holds it for its whole request-reply / write-then-reread transaction, and _send re-takes it inside.
+_lock = threading.RLock()
 _out: mido.ports.BaseOutput | None = None
 # patch index -> autobackup.save_snapshot result; lives only as long as this server process
 _snapshots: dict[int, dict] = {}
@@ -57,6 +59,15 @@ LOOPER_CC = {
     "pre": (71, 127), "post": (71, 0),
     "chain_a": (72, 0), "chain_b": (72, 127),
 }
+
+
+def _serialized(fn):
+    # One tool = one transaction: concurrent calls must not steal each other's replies or write mid-dump.
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _lock:
+            return fn(*args, **kwargs)
+    return wrapper
 
 
 def _find_port(names: list[str]) -> str | None:
@@ -125,6 +136,7 @@ def _require_verified_firmware() -> None:
 
 
 @mcp.tool()
+@_serialized
 def status() -> dict:
     """Mostra as portas MIDI e se a Ampero II está conectada."""
     outs, ins = mido.get_output_names(), mido.get_input_names()
@@ -142,6 +154,7 @@ def status() -> dict:
 
 
 @mcp.tool()
+@_serialized
 def select_patch(patch: str) -> str:
     """Troca para um patch. Aceita 'A05-1' (banco 00-99, patch 1-3) ou índice 0-299."""
     idx = _patch_index(patch)
@@ -150,6 +163,7 @@ def select_patch(patch: str) -> str:
 
 
 @mcp.tool()
+@_serialized
 def step_patch(direction: str) -> str:
     """Patch anterior ou seguinte. direction: 'next' ou 'prev'."""
     cc = {"next": 27, "prev": 26}[direction]
@@ -158,6 +172,7 @@ def step_patch(direction: str) -> str:
 
 
 @mcp.tool()
+@_serialized
 def step_bank(direction: str, wait_mode: bool = False) -> str:
     """Banco anterior ou seguinte. direction: 'next' ou 'prev'. wait_mode: só troca o banco sem carregar o patch."""
     cc = {("prev", False): 22, ("next", False): 23, ("prev", True): 24, ("next", True): 25}[(direction, wait_mode)]
@@ -166,6 +181,7 @@ def step_bank(direction: str, wait_mode: bool = False) -> str:
 
 
 @mcp.tool()
+@_serialized
 def set_slot(slot: str, on: bool) -> str:
     """Liga/desliga um slot da cadeia de efeitos. slot: A1-A6 (linha de cima) ou B1-B6 (linha de baixo)."""
     key = slot.strip().upper()
@@ -177,6 +193,7 @@ def set_slot(slot: str, on: bool) -> str:
 
 
 @mcp.tool()
+@_serialized
 def tuner(on: bool) -> str:
     """Liga/desliga o afinador."""
     _send(_cc(60, _onoff(on)))
@@ -184,6 +201,7 @@ def tuner(on: bool) -> str:
 
 
 @mcp.tool()
+@_serialized
 def set_tempo(bpm: int) -> str:
     """Define o BPM global (40-300)."""
     if not 40 <= bpm <= 300:
@@ -194,6 +212,7 @@ def set_tempo(bpm: int) -> str:
 
 
 @mcp.tool()
+@_serialized
 def tap_tempo(bpm: int | None = None, taps: int = 4) -> str:
     """Dá tap tempo. Sem bpm: um toque. Com bpm: dá 'taps' toques no intervalo desse BPM."""
     if bpm is None:
@@ -208,6 +227,7 @@ def tap_tempo(bpm: int | None = None, taps: int = 4) -> str:
 
 
 @mcp.tool()
+@_serialized
 def set_patch_volume(volume: int) -> str:
     """Volume do patch atual (0-100)."""
     note = _snapshot_current()
@@ -216,6 +236,7 @@ def set_patch_volume(volume: int) -> str:
 
 
 @mcp.tool()
+@_serialized
 def expression(value: int | None = None, on: bool | None = None) -> str:
     """Pedal de expressão: value 0-127 move o pedal; on liga/desliga o EXP."""
     msgs, done = [], []
@@ -232,6 +253,7 @@ def expression(value: int | None = None, on: bool | None = None) -> str:
 
 
 @mcp.tool()
+@_serialized
 def quick_access(param: int, value: int | None = None, nudge: str | None = None) -> str:
     """Parâmetros de acesso rápido 1-3 do patch. value 0-127 define direto; nudge 'up'/'down' anda um passo."""
     if param not in (1, 2, 3):
@@ -249,6 +271,7 @@ def quick_access(param: int, value: int | None = None, nudge: str | None = None)
 
 
 @mcp.tool()
+@_serialized
 def looper(action: str, level: int | None = None) -> str:
     """Looper. action: menu_on, menu_off, rec_overdub, play, stop, half_speed, normal_speed,
     reverse, forward, undo_redo, clear, pre, post, chain_a, chain_b, rec_level, loop_level (com level 0-100)."""
@@ -264,6 +287,7 @@ def looper(action: str, level: int | None = None) -> str:
 
 
 @mcp.tool()
+@_serialized
 def device_mode(unit_mode: str | None = None, display_mode: int | None = None,
                 ctrl: str | None = None, screen_locked: bool | None = None) -> str:
     """Modos do aparelho. unit_mode: 'stomp'/'patch'; display_mode: 1/2; ctrl: 'A' (LED vermelho)/'B' (verde);
@@ -284,6 +308,7 @@ def device_mode(unit_mode: str | None = None, display_mode: int | None = None,
 
 
 @mcp.tool()
+@_serialized
 def send_raw(cc: int | None = None, value: int | None = None, program: int | None = None,
              channel: int | None = None) -> str:
     """MIDI cru, para comandos fora da tabela (ex.: cenas no firmware 2.x). cc+value ou program.
@@ -313,38 +338,42 @@ def _send_sysex(msg: bytes, op: int = 0x12) -> None:
 
 def _request(cmd: int, payload: bytes | None = None, timeout: float = 4.0) -> bytes:
     """Pedido de leitura (op 0x11); devolve a carga da resposta com o mesmo cmd."""
-    name = _find_port(mido.get_input_names())
-    if not name:
-        raise RuntimeError("Porta de entrada da Ampero II não encontrada.")
-    asm = hotone.Assembler()
-    with mido.open_input(name) as inp:
-        _send_sysex(hotone.inner(cmd, payload), op=0x11)
-        end = time.time() + timeout
-        while time.time() < end:
-            for m in inp.iter_pending():
-                if m.type != "sysex":
-                    continue
-                got = asm.feed(list(m.data))
-                if got:
-                    c, body = hotone.split_inner(got[1])
-                    if c == cmd:
-                        return body
-            time.sleep(0.003)
+    # Request-reply must be one transaction, so no other tool's reply or write interleaves.
+    with _lock:
+        name = _find_port(mido.get_input_names())
+        if not name:
+            raise RuntimeError("Porta de entrada da Ampero II não encontrada.")
+        asm = hotone.Assembler()
+        with mido.open_input(name) as inp:
+            _send_sysex(hotone.inner(cmd, payload), op=0x11)
+            end = time.time() + timeout
+            while time.time() < end:
+                for m in inp.iter_pending():
+                    if m.type != "sysex":
+                        continue
+                    got = asm.feed(list(m.data))
+                    if got:
+                        c, body = hotone.split_inner(got[1])
+                        if c == cmd:
+                            return body
+                time.sleep(0.003)
     raise TimeoutError(f"A pedaleira não respondeu ao pedido {cmd:08x}.")
 
 
 def _wait_quiet(quiet: float = 0.35, max_wait: float = 3.0) -> None:
     """Espera a pedaleira parar de transmitir (dumps para nós e para o editor) antes de escrever.
     Escrever no meio de um dump travou o USB MIDI da Stomp uma vez."""
-    name = _find_port(mido.get_input_names())
-    if not name:
-        return
-    with mido.open_input(name) as inp:
-        start = last = time.time()
-        while time.time() - last < quiet and time.time() - start < max_wait:
-            if any(True for _ in inp.iter_pending()):
-                last = time.time()
-            time.sleep(0.01)
+    # Waiting for quiet and the write that follows must stay one transaction.
+    with _lock:
+        name = _find_port(mido.get_input_names())
+        if not name:
+            return
+        with mido.open_input(name) as inp:
+            start = last = time.time()
+            while time.time() - last < quiet and time.time() - start < max_wait:
+                if any(True for _ in inp.iter_pending()):
+                    last = time.time()
+                time.sleep(0.01)
 
 
 def _u32_reply(body: bytes) -> int:
@@ -455,6 +484,7 @@ def _find_model(name: str, module: str | None = None) -> dict:
 
 
 @mcp.tool()
+@_serialized
 def read_patch() -> dict:
     """Lê o patch atual da pedaleira: nome, cena atual, e cada slot (A1-B6) com módulo, modelo,
     liga/desliga e valores dos knobs na cena atual (ao vivo, incluindo edições ainda não salvas).
@@ -479,6 +509,7 @@ def read_patch() -> dict:
 
 
 @mcp.tool()
+@_serialized
 def list_patches(search: str | None = None) -> list[str]:
     """Lista os 300 patches (A00-1 a A99-3) com nome. search filtra pelo nome."""
     plain = lzo.lzo1x_decompress(_request(0x01080000))
@@ -490,6 +521,7 @@ def list_patches(search: str | None = None) -> list[str]:
 
 
 @mcp.tool()
+@_serialized
 def select_scene(scene: int) -> str:
     """Troca a cena do patch atual (1, 2 ou 3)."""
     _require_verified_firmware()
@@ -501,6 +533,7 @@ def select_scene(scene: int) -> str:
 
 
 @mcp.tool()
+@_serialized
 def set_param(slot: str, param: str, value: float) -> str:
     """Gira um knob de um slot. slot: A1-B6; param: nome do knob (ex.: 'Gain', 'Bass', 'Mix');
     value: na escala do editor (normalmente 0-100; listas e chaves usam o número da opção, a partir de 0).
@@ -544,6 +577,7 @@ def set_param(slot: str, param: str, value: float) -> str:
 
 
 @mcp.tool()
+@_serialized
 def set_model(slot: str, model: str, module: str | None = None) -> str:
     """Troca o modelo de um slot (ex.: set_model('A4', 'Voxy 30HW Norm')). module (DYN, AMP, DLY...)
     ajuda quando o nome existe em mais de um módulo. O slot liga e os knobs voltam ao padrão do modelo.
@@ -571,6 +605,7 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
 
 
 @mcp.tool()
+@_serialized
 def snapshot_patch() -> str:
     """Force a new snapshot of the current patch (edit buffer, including unsaved edits) now and make it the
     session's pre-edit snapshot for that patch. Use it before editing by hand on the pedal or in the editor,
@@ -586,6 +621,7 @@ def snapshot_patch() -> str:
 
 
 @mcp.tool()
+@_serialized
 def save_patch(slot: str | None = None, name: str | None = None) -> str:
     """WRITES the edit buffer into the pedal's memory. Use only when the user asks to save.
     slot: A00-1..A99-3; empty = the current patch (saved over itself). name: up to 16 ASCII letters
@@ -625,6 +661,7 @@ def save_patch(slot: str | None = None, name: str | None = None) -> str:
 
 
 @mcp.tool()
+@_serialized
 def list_models(module: str | None = None, search: str | None = None) -> list[str]:
     """Lista modelos de efeito. module: DYN, FREQ, WAH, DRV, AMP, PRE AMP, CAB, IR, EQ, MOD, DLY, RVB, ...;
     search filtra pelo nome. Mostra os knobs de cada um."""
@@ -640,6 +677,7 @@ def list_models(module: str | None = None, search: str | None = None) -> list[st
 
 
 @mcp.tool()
+@_serialized
 def listen(seconds: float = 5.0) -> list[dict]:
     """Escuta o que a pedaleira manda pela USB por alguns segundos (CC, PC, SysEx)."""
     name = _find_port(mido.get_input_names())
