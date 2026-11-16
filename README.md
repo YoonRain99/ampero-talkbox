@@ -106,6 +106,26 @@ Tested with firmware 2.4.0 and editor 1.4.0.
 
 Knob, model and scene changes apply immediately, but they are only stored in the patch with `save_patch`.
 
+### Writes in this fork
+
+- **Firmware gate.** `set_param`, `set_model`, `save_patch` and `select_scene` only run when the `AMPERO_FIRMWARE`
+  variable names a verified firmware (`2.5.0`). The tools cannot read the firmware version from the pedal, so you
+  declare it. With no value, or any other value, these four tools refuse to send anything.
+- **Read-back check.** After `set_param` and `set_model`, the patch is read again. If any other slot changed, or the
+  target slot did not get the value, the tool reports an error. Nothing is saved at that point; selecting the same
+  patch again discards the edit.
+- **Snapshot before the first edit.** The first time a patch is edited in a session (`set_param`, `set_model`,
+  `set_slot`, `set_patch_volume`, `quick_access`), its current state is saved to `ampero/backups/auto/` as a
+  `.snap.json` and a `.prst` file. Use `snapshot_patch` before editing on the pedal or in the editor by hand.
+  Snapshots are never deleted automatically.
+- **Where `save_patch` can save.** Into the current patch, only when a snapshot of it exists. Into another slot,
+  only when that slot is `Empty`. Overwriting another non-empty slot is not possible: reading that slot would load
+  it on the pedal and discard the edit you want to save.
+- **Undo a save.** Import the snapshot's `.prst` with Import Patch in the official editor.
+
+`send_raw` and the other CC tools are not gated: they follow the MIDI table of the manual and do not depend on the
+dump layout.
+
 On the Stomp: GLOBAL > MIDI > MIDI IN SOURCE set to "USB Only" or "Mixed". The USB input channel must match
 the `AMPERO_CHANNEL` variable (default 5).
 
@@ -146,7 +166,7 @@ Example registration in Claude Code (`~/.claude.json`, under `mcpServers`):
   "type": "stdio",
   "command": "python",
   "args": ["C:\\path\\to\\ampero\\ampero_mcp.py"],
-  "env": { "AMPERO_CHANNEL": "5" }
+  "env": { "AMPERO_CHANNEL": "5", "AMPERO_FIRMWARE": "2.5.0" }
 },
 "chocolate": {
   "type": "stdio",

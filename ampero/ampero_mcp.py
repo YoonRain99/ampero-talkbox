@@ -20,18 +20,28 @@ import mido
 from mcp.server import MCPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import autobackup  # noqa: E402
 import hotone  # noqa: E402
 import lzo  # noqa: E402
 
 mcp = MCPServer("ampero", instructions=(
     "Controla a Hotone Ampero II Stomp por USB MIDI. Patches no formato A00-1 a A99-3; slots A1-A6 (linha de "
     "cima) e B1-B6 (linha de baixo). Use read_patch antes de mexer em knob ou modelo. Mudanças de knob, modelo "
-    "e cena valem na hora mas NÃO são salvas no patch: trocar de patch descarta tudo."))
+    "e cena valem na hora mas NÃO são salvas no patch: trocar de patch descarta tudo. "
+    "SysEx writes are enabled only when AMPERO_FIRMWARE names a verified firmware version. "
+    "Just before the first edit of a patch, a snapshot of it is saved in ampero/backups/auto/. "
+    "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot."))
 
 PORT_HINT = "Ampero"
+# SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
+# may shift between versions, so a write on an undeclared version could land in the wrong slot.
+VERIFIED_FIRMWARE = ("2.5.0",)
+FIRMWARE = os.environ.get("AMPERO_FIRMWARE", "").strip()
 CHANNEL = int(os.environ.get("AMPERO_CHANNEL", "5")) - 1  # Input Channel (USB) da Stomp
 _lock = threading.Lock()
 _out: mido.ports.BaseOutput | None = None
+# patch index -> autobackup.save_snapshot result; lives only as long as this server process
+_snapshots: dict[int, dict] = {}
 
 SLOTS = ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6"]
 SLOT_CC = {name: 48 + i for i, name in enumerate(SLOTS)}
@@ -106,6 +116,14 @@ def _patch_label(idx: int) -> str:
     return f"A{idx // 3:02d}-{idx % 3 + 1}"
 
 
+def _require_verified_firmware() -> None:
+    if FIRMWARE not in VERIFIED_FIRMWARE:
+        raise RuntimeError(
+            f"SysEx writes are disabled: firmware {FIRMWARE or 'not set'} is not verified "
+            f"(verified: {', '.join(VERIFIED_FIRMWARE)}). Set AMPERO_FIRMWARE in the MCP server env "
+            "to your pedal's firmware version.")
+
+
 @mcp.tool()
 def status() -> dict:
     """Mostra as portas MIDI e se a Ampero II está conectada."""
@@ -117,6 +135,8 @@ def status() -> dict:
         "todas_saidas": outs,
         "todas_entradas": ins,
         "canal_midi": CHANNEL + 1,
+        "firmware_declared": FIRMWARE or None,
+        "sysex_writes_enabled": FIRMWARE in VERIFIED_FIRMWARE,
         "lembrete": "Na Stomp: MIDI IN SOURCE em USB Only ou Mixed, e Input Channel (USB) igual a canal_midi (ou Omni).",
     }
 
@@ -151,8 +171,9 @@ def set_slot(slot: str, on: bool) -> str:
     key = slot.strip().upper()
     if key not in SLOT_CC:
         raise ValueError(f"Slot inválido: {slot}. Use {', '.join(SLOTS)}.")
+    note = _snapshot_current()
     _send(_cc(SLOT_CC[key], _onoff(on)))
-    return f"Slot {key} {'ligado' if on else 'desligado'}."
+    return f"Slot {key} {'ligado' if on else 'desligado'}." + _with_note(note)
 
 
 @mcp.tool()
@@ -189,8 +210,9 @@ def tap_tempo(bpm: int | None = None, taps: int = 4) -> str:
 @mcp.tool()
 def set_patch_volume(volume: int) -> str:
     """Volume do patch atual (0-100)."""
+    note = _snapshot_current()
     _send(_cc(7, max(0, min(100, volume))))
-    return f"Volume do patch {volume}."
+    return f"Volume do patch {volume}." + _with_note(note)
 
 
 @mcp.tool()
@@ -216,11 +238,13 @@ def quick_access(param: int, value: int | None = None, nudge: str | None = None)
         raise ValueError("param deve ser 1, 2 ou 3.")
     base = 16 + (param - 1) * 2
     if value is not None:
+        note = _snapshot_current()
         _send(_cc(base, value))
-        return f"Quick Access {param} = {value}."
+        return f"Quick Access {param} = {value}." + _with_note(note)
     if nudge in ("up", "down"):
+        note = _snapshot_current()
         _send(_cc(base + 1, 127 if nudge == "up" else 0))
-        return f"Quick Access {param} um passo {'acima' if nudge == 'up' else 'abaixo'}."
+        return f"Quick Access {param} um passo {'acima' if nudge == 'up' else 'abaixo'}." + _with_note(note)
     raise ValueError("Informe value ou nudge ('up'/'down').")
 
 
@@ -327,10 +351,67 @@ def _u32_reply(body: bytes) -> int:
     return struct.unpack_from("<I", body, 1)[0]
 
 
-def _current_patch() -> tuple[int, dict]:
+def _current_patch_raw() -> tuple[int, bytes, bytes]:
+    """(index, compressed dump body, decompressed plain) of the patch in the edit buffer."""
     idx = _u32_reply(_request(0x00090000))
     body = _request(hotone.CMD_PATCH, struct.pack("<I", idx))
-    return idx, hotone.parse_patch(hotone.decode_patch_dump(body))
+    return idx, body, hotone.decode_patch_dump(body)
+
+
+def _current_patch() -> tuple[int, dict]:
+    idx, _, plain = _current_patch_raw()
+    return idx, hotone.parse_patch(plain)
+
+
+def _same_float(a: float, b: float) -> bool:
+    """a == b, except that two NaNs count as equal (unused knob cells in a dump can hold NaN)."""
+    return a == b or (a != a and b != b)
+
+
+def _same_floats(a, b) -> bool:
+    return len(a) == len(b) and all(_same_float(x, y) for x, y in zip(a, b))
+
+
+def _ensure_snapshot(idx: int, body: bytes) -> str:
+    """Save a pre-edit snapshot of patch idx unless this session already has one. Returns a short note ("" if none)."""
+    if idx in _snapshots:
+        return ""
+    snap = autobackup.save_snapshot(idx, body, firmware=FIRMWARE or None)
+    _snapshots[idx] = snap
+    note = f"Snapshot of {snap['label']} before the first edit: {os.path.basename(snap['prst'])}."
+    if snap["differs_from_full_backup"]:
+        note += (f" Warning: the snapshot differs from the latest full backup {snap['full_backup']}: the pedal may "
+                 "have had unsaved edits, or the slot was saved after that backup.")
+    return note
+
+
+def _snapshot_current() -> str:
+    """Read the current slot and make sure a snapshot exists. Raises (before any write) if the read fails."""
+    idx, body, _ = _current_patch_raw()
+    return _ensure_snapshot(idx, body)
+
+
+def _with_note(note: str) -> str:
+    return " " + note if note else ""
+
+
+def _changed_slots(before: dict, after: dict, skip_sid: int | None) -> list[str]:
+    """Screen positions (A1..B6) of slots, other than skip_sid, whose modules, codes, params or on/off changed."""
+    out = []
+    for sid in before["order"]:
+        if sid == skip_sid:
+            continue
+        diff = (before["modules"][sid] != after["modules"][sid] or before["codes"][sid] != after["codes"][sid]
+                or not all(_same_floats(before["params"][s][sid], after["params"][s][sid]) for s in range(3))
+                or any(before["onoff"][s][sid] != after["onoff"][s][sid] for s in range(3)))
+        if diff:
+            out.append(POSITIONS[before["order"].index(sid)])
+    return out
+
+
+def _write_mismatch(what: str, detail: str) -> RuntimeError:
+    return RuntimeError(f"Read-back check failed after {what}: {detail} Nothing was saved. "
+                        "select_patch on the same patch discards the edit.")
 
 
 def _current_scene() -> int:
@@ -411,6 +492,7 @@ def list_patches(search: str | None = None) -> list[str]:
 @mcp.tool()
 def select_scene(scene: int) -> str:
     """Troca a cena do patch atual (1, 2 ou 3)."""
+    _require_verified_firmware()
     if scene not in (1, 2, 3):
         raise ValueError("Cena 1, 2 ou 3.")
     _wait_quiet()
@@ -423,8 +505,11 @@ def set_param(slot: str, param: str, value: float) -> str:
     """Gira um knob de um slot. slot: A1-B6; param: nome do knob (ex.: 'Gain', 'Bass', 'Mix');
     value: na escala do editor (normalmente 0-100; listas e chaves usam o número da opção, a partir de 0).
     A mudança vale na hora, mas não é salva no patch."""
+    _require_verified_firmware()
     pos = _resolve_slot(slot)
-    _, p = _current_patch()
+    scene = _current_scene()
+    idx, body, plain = _current_patch_raw()
+    p = hotone.parse_patch(plain)
     sid = p["order"][pos]
     model = MODEL_BY_CODE.get(p["codes"][sid])
     if not model:
@@ -434,9 +519,28 @@ def set_param(slot: str, param: str, value: float) -> str:
         raise ValueError(f"{model['name']} não tem '{param}'. Knobs: {', '.join(x['name'] for x in model['params'])}.")
     if not w["min"] <= value <= w["max"]:
         raise ValueError(f"{w['name']} vai de {w['min']:g} a {w['max']:g}.")
+    snap_note = _ensure_snapshot(idx, body)
     _wait_quiet()
     _send_sysex(hotone.param_msg(sid, w["id"], float(value)))
-    return f"{slot.upper()} {model['name']}: {w['name']} = {value:g} (não salvo)."
+    _wait_quiet()
+    _, after = _current_patch()
+    if after["order"] != p["order"]:
+        raise _write_mismatch("set_param", "the slot order changed.")
+    changed = _changed_slots(p, after, sid)
+    if changed:
+        raise _write_mismatch("set_param", f"unexpected change in slot(s) {', '.join(changed)}.")
+    got = after["params"][scene][sid][w["id"]]
+    if abs(got - value) > 1e-3 * max(1, abs(value)):
+        raise _write_mismatch("set_param", f"expected {w['name']} = {value:g} but read {got:g}.")
+    notes = []
+    for s in range(3):
+        for i in range(25):
+            if (s, i) != (scene, w["id"]) and not _same_float(p["params"][s][sid][i], after["params"][s][sid][i]):
+                notes.append(f"scene {s + 1} param id {i}")
+    msg = f"{slot.upper()} {model['name']}: {w['name']} = {value:g} (não salvo). Verified by read-back."
+    if notes:
+        msg += " Note: the read-back also shows changes in the same slot at " + ", ".join(notes) + "."
+    return msg + _with_note(snap_note)
 
 
 @mcp.tool()
@@ -444,38 +548,80 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
     """Troca o modelo de um slot (ex.: set_model('A4', 'Voxy 30HW Norm')). module (DYN, AMP, DLY...)
     ajuda quando o nome existe em mais de um módulo. O slot liga e os knobs voltam ao padrão do modelo.
     Não salva o patch."""
+    _require_verified_firmware()
     pos = _resolve_slot(slot)
     m = _find_model(model, module)
-    _, p = _current_patch()
+    idx, body, plain = _current_patch_raw()
+    p = hotone.parse_patch(plain)
     sid = p["order"][pos]
+    snap_note = _ensure_snapshot(idx, body)
     _wait_quiet()
     _send_sysex(hotone.model_msg(sid, m["module"], m["code"]))
     _wait_quiet()
-    return f"{slot.upper()} agora é {m['name']} ({MODULE_NAME[m['module']]}), ligado, knobs no padrão (não salvo)."
+    _, after = _current_patch()
+    if after["order"] != p["order"]:
+        raise _write_mismatch("set_model", "the slot order changed.")
+    if after["modules"][sid] != m["module"] or after["codes"][sid] != m["code"]:
+        raise _write_mismatch("set_model", f"slot {slot.upper()} did not take module {m['module']} / code {m['code']:#x}.")
+    changed = _changed_slots(p, after, sid)
+    if changed:
+        raise _write_mismatch("set_model", f"unexpected change in slot(s) {', '.join(changed)}.")
+    return (f"{slot.upper()} agora é {m['name']} ({MODULE_NAME[m['module']]}), ligado, knobs no padrão (não salvo). "
+            "Verified by read-back." + _with_note(snap_note))
 
 
 @mcp.tool()
-def save_patch(slot: str | None = None, name: str | None = None, overwrite: bool = False) -> str:
-    """GRAVA o patch em edição na memória da pedaleira. Só use quando a usuária pedir para salvar.
-    slot: A00-1..A99-3; vazio = o patch atual (grava por cima dele). name: até 16 letras sem acento
-    (vazio = mantém o nome). Para gravar em OUTRO slot que não esteja "Empty", passe overwrite=True
-    só depois que ela confirmar que aquele patch pode ser substituído. Depois de salvar em outro slot,
-    a pedaleira passa a usar esse slot (como o editor faz)."""
+def snapshot_patch() -> str:
+    """Force a new snapshot of the current patch (edit buffer, including unsaved edits) now and make it the
+    session's pre-edit snapshot for that patch. Use it before editing by hand on the pedal or in the editor,
+    or before saving a rename without any other edit. It only reads from the pedal, so there is no firmware gate."""
+    idx, body, _ = _current_patch_raw()
+    snap = autobackup.save_snapshot(idx, body, firmware=FIRMWARE or None)
+    _snapshots[idx] = snap
+    msg = f"Snapshot of {snap['label']} saved: {snap['prst']}."
+    if snap["differs_from_full_backup"]:
+        msg += (f" Note: it differs from the latest full backup {snap['full_backup']}: the pedal may have had "
+                "unsaved edits, or the slot was saved after that backup.")
+    return msg
+
+
+@mcp.tool()
+def save_patch(slot: str | None = None, name: str | None = None) -> str:
+    """WRITES the edit buffer into the pedal's memory. Use only when the user asks to save.
+    slot: A00-1..A99-3; empty = the current patch (saved over itself). name: up to 16 ASCII letters
+    (empty = keep the name). Two targets are allowed. (1) The current patch, only if this session holds a
+    pre-edit snapshot of it (taken automatically before the first edit, or with snapshot_patch); the
+    result names the snapshot .prst to import in the official editor to undo. (2) An "Empty" slot.
+    Any other slot is refused: its saved copy cannot be backed up without wiping the edit buffer.
+    Use list_patches(search="Empty") to find free slots. After saving to another slot the pedal switches
+    to it, as the editor does. After saving, the next edit takes a fresh snapshot."""
+    _require_verified_firmware()
     idx, p = _current_patch()
     target = idx if slot is None else _patch_index(slot)
     plain = lzo.lzo1x_decompress(_request(0x01080000))
     old = plain[600 + 17 * target:617 + 17 * target].split(b"\0")[0].decode("utf-8", "replace")
-    if target != idx and old != "Empty" and not overwrite:
-        raise ValueError(f"{_patch_label(target)} tem o patch '{old}'. Confirme com a usuária e chame de novo com overwrite=True.")
+    if target != idx and old != "Empty":
+        raise ValueError(
+            f"{_patch_label(target)} holds the patch '{old}'. Nothing was sent: the saved copy of another slot cannot "
+            "be backed up without wiping the edit buffer. Save to an Empty slot (find one with "
+            "list_patches(search=\"Empty\")) or to the current patch.")
+    if target == idx and idx not in _snapshots:
+        raise ValueError(
+            f"No pre-edit snapshot of {_patch_label(idx)} exists in this session, so its state before saving cannot "
+            "be kept. Nothing was sent. Call snapshot_patch before editing, then save.")
     clean = unicodedata.normalize("NFD", name or p["name"]).encode("ascii", "ignore").decode().strip()[:16] or p["name"]
+    undo = ""
+    if target == idx:
+        undo = f" To undo, import {_snapshots[idx]['prst']} with Import Patch in the official editor."
     _wait_quiet()
     _send_sysex(hotone.save_msg(target, clean))
+    _snapshots.pop(target, None)  # the saved state is the new baseline: the next edit takes a new snapshot
     time.sleep(0.5)
     _wait_quiet()
     if target != idx:
         _send_sysex(hotone.select_msg(target))
     where = "por cima do atual" if target == idx else f"(antes: '{old}')"
-    return f"Salvo em {_patch_label(target)} '{clean}' {where}."
+    return f"Salvo em {_patch_label(target)} '{clean}' {where}.{undo}"
 
 
 @mcp.tool()
