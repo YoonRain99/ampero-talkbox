@@ -440,7 +440,7 @@ def _changed_slots(before: dict, after: dict, skip_sid: int | None) -> list[str]
 
 def _write_mismatch(what: str, detail: str) -> RuntimeError:
     return RuntimeError(f"Read-back check failed after {what}: {detail} Nothing was saved. "
-                        "select_patch on the same patch discards the edit.")
+                        "Switching to another patch and back discards the edit (selecting the same patch again does not).")
 
 
 def _current_scene() -> int:
@@ -576,32 +576,107 @@ def set_param(slot: str, param: str, value: float) -> str:
     return msg + _with_note(snap_note)
 
 
+_LEVEL_KNOBS = ("volume", "level", "output", "master")
+
+
+def _routing_type(p: dict) -> str:
+    return hotone.routing_paths(p["routing"])["type"]
+
+
+def _model_label(code: int) -> str:
+    mdl = MODEL_BY_CODE.get(code)
+    return mdl["name"] if mdl else f"code {code:#x}"
+
+
+def _level_note(old_code: int, new_code: int, before_vals, after_vals) -> str:
+    """Level-type knobs (Volume/Level/Output/Master) present in both the old and the new model, as
+    "name before -> now(default)", flagged when the new value is louder. before_vals/after_vals are the
+    slot's param list in the current scene."""
+    old, new = MODEL_BY_CODE.get(old_code), MODEL_BY_CODE.get(new_code)
+    if not old or not new:
+        return ""
+    old_by_name = {w["name"].lower(): w for w in old["params"]}
+    parts = []
+    for w in new["params"]:
+        key = w["name"].lower()
+        if key not in _LEVEL_KNOBS or key not in old_by_name:
+            continue
+        b, n = before_vals[old_by_name[key]["id"]], after_vals[w["id"]]
+        part = f"{w['name']} {b:g} -> {n:g}(default)"
+        if n > b:
+            part += " louder than before"
+        parts.append(part)
+    return ("Level knobs: " + "; ".join(parts) + ".") if parts else ""
+
+
 @mcp.tool()
 @_serialized
 def set_model(slot: str, model: str, module: str | None = None) -> str:
     """Troca o modelo de um slot (ex.: set_model('A4', 'Voxy 30HW Norm')). module (DYN, AMP, DLY...)
     ajuda quando o nome existe em mais de um módulo. O slot liga e os knobs voltam ao padrão do modelo.
-    Não salva o patch."""
+    Não salva o patch.
+
+    Empty slot + CAB: right after an amp the pedal puts that amp's paired cab instead of the requested
+    one; the tool detects this and sends the request again (an occupied CAB slot takes it directly), and
+    the result says so. Changing an AMP / PRE AMP also changes a linked CAB slot next to it; that is
+    reported, not an error. Changing the model resets the knobs to defaults: before switching to a model
+    whose default Volume/Level/Master is louder, lower the Master/Volume of the slots before it first
+    (the result lists the level knobs and flags "louder than before"). Putting a block in an empty B row
+    of an empty patch makes the routing a parallel split after the input: the B row bypasses the A-row
+    amp (the result warns; this server cannot write routing)."""
     _require_verified_firmware()
     pos = _resolve_slot(slot)
     m = _find_model(model, module)
+    scene = _current_scene()
     idx, body, plain = _current_patch_raw()
     p = hotone.parse_patch(plain)
     sid = p["order"][pos]
     snap_note = _ensure_snapshot(idx, body)
+    before_mod, before_code = p["modules"][sid], p["codes"][sid]
+    before_route = _routing_type(p)
     _wait_quiet()
     _send_sysex(hotone.model_msg(sid, m["module"], m["code"]))
     _wait_quiet()
     _, after = _current_patch()
     if after["order"] != p["order"]:
         raise _write_mismatch("set_model", "the slot order changed.")
+    notes = []
+    req_mod = MODULE_NAME.get(m["module"])
+    if (req_mod == "CAB" and MODULE_NAME.get(after["modules"][sid]) == "CAB"
+            and after["codes"][sid] != m["code"]):
+        first = _model_label(after["codes"][sid])
+        _wait_quiet()
+        _send_sysex(hotone.model_msg(sid, m["module"], m["code"]))
+        _wait_quiet()
+        _, after = _current_patch()
+        if after["order"] != p["order"]:
+            raise _write_mismatch("set_model", "the slot order changed.")
+        notes.append(f"the pedal first put the amp-linked cab {first} in this empty slot; sent again.")
     if after["modules"][sid] != m["module"] or after["codes"][sid] != m["code"]:
         raise _write_mismatch("set_model", f"slot {slot.upper()} did not take module {m['module']} / code {m['code']:#x}.")
     changed = _changed_slots(p, after, sid)
+    if req_mod in ("AMP", "PRE AMP"):
+        unexpected = []
+        for c in changed:
+            osid = p["order"][POSITIONS.index(c)]
+            if MODULE_NAME.get(p["modules"][osid]) == "CAB" and MODULE_NAME.get(after["modules"][osid]) == "CAB":
+                notes.append(f"amp-cab link: the pedal also changed {c} {_model_label(p['codes'][osid])} -> "
+                             f"{_model_label(after['codes'][osid])}.")
+            else:
+                unexpected.append(c)
+        changed = unexpected
     if changed:
         raise _write_mismatch("set_model", f"unexpected change in slot(s) {', '.join(changed)}.")
+    if before_mod != 0xFF:
+        lvl = _level_note(before_code, m["code"], p["params"][scene][sid], after["params"][scene][sid])
+        if lvl:
+            notes.append(lvl)
+    if before_route not in ("split_mix", "split_no_mix") and _routing_type(after) in ("split_mix", "split_no_mix"):
+        notes.append("the B row is now a parallel path that splits right after the input and does not pass through "
+                     "the A-row amp; this server cannot write routing, change it in the official editor if that is not wanted.")
+    extra = (" Notes: " + " ".join(notes)) if notes else ""
     return (f"{slot.upper()} agora é {m['name']} ({MODULE_NAME[m['module']]}), ligado, knobs no padrão (não salvo). "
-            "Verified by read-back." + _with_note(snap_note))
+            "Verified by read-back." + extra + _with_note(snap_note))
 
 
 @mcp.tool()
