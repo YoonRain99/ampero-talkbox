@@ -686,14 +686,17 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
     ajuda quando o nome existe em mais de um módulo. O slot liga e os knobs voltam ao padrão do modelo.
     Não salva o patch.
 
-    Empty slot + CAB: right after an amp the pedal puts that amp's paired cab instead of the requested
-    one; the tool detects this and sends the request again (an occupied CAB slot takes it directly), and
-    the result says so. Changing an AMP / PRE AMP also changes a linked CAB slot next to it; that is
-    reported, not an error. Changing the model resets the knobs to defaults: before switching to a model
-    whose default Volume/Level/Master is louder, lower the Master/Volume of the slots before it first
-    (the result lists the level knobs and flags "louder than before"). Putting a block in an empty B row
-    of an empty patch makes the routing a parallel split after the input: the B row bypasses the A-row
-    amp (the result warns; this server cannot write routing)."""
+    Empty slot + CAB: right after an amp the pedal's matching setting puts that amp's paired cab instead
+    of the requested one; the tool detects this and sends the request again (an occupied CAB slot takes
+    it directly), and the result says so. With the pedal's amp/cab matching setting on, changing an
+    AMP / PRE AMP also replaces the CAB next to it with the paired cab, even a cab the user chose; that
+    is reported, not an error, and not undone automatically: ask the user whether to put the chosen cab
+    back with set_model (the matching setting itself cannot be changed by this server). Changing the
+    model resets the knobs to defaults: before switching to a model whose default Volume/Level/Master is
+    louder, lower the Master/Volume of the slots before it first (the result lists the level knobs and
+    flags "louder than before"). Putting a block in an empty B row of an empty patch makes the routing a
+    parallel split after the input: the B row bypasses the A-row amp (the result warns; this server
+    cannot write routing)."""
     _require_verified_firmware()
     pos = _resolve_slot(slot)
     m = _find_model(model, module)
@@ -722,17 +725,26 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
         _, after = _current_patch()
         if after["order"] != p["order"]:
             raise _write_mismatch("set_model", "the slot order changed.")
-        notes.append(f"the pedal first put the amp-linked cab {first} in this empty slot; sent again.")
+        notes.append(f"the pedal's amp/cab matching setting first put the paired cab {first} "
+                     "in this empty slot; sent again.")
     if after["modules"][sid] != m["module"] or after["codes"][sid] != m["code"]:
         raise _write_mismatch("set_model", f"slot {slot.upper()} did not take module {m['module']} / code {m['code']:#x}.")
     changed = _changed_slots(p, after, sid)
     if req_mod in ("AMP", "PRE AMP"):
         unexpected = []
+        match_tip = False
         for c in changed:
             osid = p["order"][POSITIONS.index(c)]
             if MODULE_NAME.get(p["modules"][osid]) == "CAB" and MODULE_NAME.get(after["modules"][osid]) == "CAB":
-                notes.append(f"amp-cab link: the pedal also changed {c} {_model_label(p['codes'][osid])} -> "
-                             f"{_model_label(after['codes'][osid])}.")
+                old_label = _model_label(p['codes'][osid])
+                tip = "" if match_tip else (
+                    " Ask the user whether to put the chosen cab back. "
+                    f"If yes, call set_model('{c}', '{old_label}', 'CAB') (an occupied CAB slot takes the "
+                    "requested model). This server cannot change the matching setting; to stop this for "
+                    "good the user turns it off on the pedal.")
+                match_tip = True
+                notes.append(f"amp/cab matching (pedal setting): the pedal also changed {c} {old_label} -> "
+                             f"{_model_label(after['codes'][osid])}.{tip}")
             else:
                 unexpected.append(c)
         changed = unexpected
