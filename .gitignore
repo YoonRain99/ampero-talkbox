@@ -20,5 +20,9 @@
 # Dados da Hotone: gerar com ampero/make_models.py
 /ampero/models.json
 
+# ampero-talkbox: the user's gear file stays on the PC
+/ampero/rig.md
+/ampero/rig.md.bak
+
 __pycache__/
 *.pyc

@@ -11,6 +11,7 @@ import functools
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import threading
@@ -36,9 +37,21 @@ mcp = MCPServer("ampero", instructions=(
     "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot. "
     "Selecting the same patch again keeps the edits; select_patch, step_patch and step_bank refuse to leave a "
     "patch with unsaved edits unless discard=True. "
-    "When the user describes the sound in Korean tone words, call tone_terms before touching any knob; change one "
-    "knob per turn and wait for the user's verdict before the next move."))
+    "Tone building. Read rig first and build for that gear. Read a request as a reference (a song or artist, "
+    "named gear, or the current patch when none is given) plus changes (tone words). Korean tone words: call "
+    "tone_terms before touching knobs. Song or artist: look for rig rundowns and interviews first, then the "
+    "artist's usual gear, then fan lists, and say when nothing covers the song. A genre or mood with no song: "
+    "agree on one reference song before setting values. Give a source for every block: a link, the editor "
+    "description (describe_model), a guide or fan list, or your own guess; knob values are guesses unless a "
+    "source gives them. Song tempo: compare two BPM sites and ask when half or double time is possible; set_tempo "
+    "on scene 1; turn Sync on for delay and modulation and use the note the sources give, else 1/8. With no BPM, "
+    "leave Sync off, set ms and say so. Change one knob per turn and wait for the user's verdict. Keep loudness "
+    "constant: when raising a gain-type knob (boost Gain, an amp Volume without master, drive Gain), lower that "
+    "block's or the next block's output in the same turn and ask whether the level matches; on a peak, undo the "
+    "last gain move first."))
 
+RIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.md")
+RIG_EXAMPLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.example.md")
 PORT_HINT = "Ampero"
 # SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
 # may shift between versions, so a write on an undeclared version could land in the wrong slot.
@@ -193,6 +206,34 @@ def _leaving_guard(discard: bool) -> int | None:
         raise ValueError(f"{_patch_label(cur)} has unsaved edits. Nothing was sent. "
                          "Save them with save_patch, or call again with discard=True to drop them.")
     return cur
+
+
+@mcp.tool()
+@_serialized
+def rig(content: str | None = None) -> dict:
+    """The user's gear (guitar, pickups, external effects in the FX loop, output path), kept in ampero/rig.md.
+    Read it before building or changing a tone and build for that gear. With no content it returns the file. When
+    the user mentions gear, read first, show the user the merged new text, and write the whole file only after they
+    agree. The file lives only on this PC and is not in git. Talks to no device."""
+    if content is None:
+        if not os.path.isfile(RIG_PATH):
+            example = None
+            if os.path.isfile(RIG_EXAMPLE_PATH):
+                with open(RIG_EXAMPLE_PATH, encoding="utf-8") as f:
+                    example = f.read()
+            return {"rig": None, "path": RIG_PATH,
+                    "note": "No rig file yet. Ask the user for the guitar, pickups, external gear in the FX loop and "
+                            "the output path, then save it with rig(content=...).",
+                    "example": example}
+        with open(RIG_PATH, encoding="utf-8") as f:
+            return {"rig": f.read(), "path": RIG_PATH}
+    backup = None
+    if os.path.isfile(RIG_PATH):
+        backup = RIG_PATH + ".bak"
+        shutil.copyfile(RIG_PATH, backup)
+    with open(RIG_PATH, "w", encoding="utf-8", newline="\n") as f:
+        f.write(content)
+    return {"saved": RIG_PATH, "backup": backup}
 
 
 @mcp.tool()

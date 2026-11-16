@@ -92,6 +92,8 @@ python ampero/make_models.py
 
 Ele escolhe sozinho o banco mais novo do editor e guarda também a descrição e o equipamento original de cada modelo, para a IA buscar pelo nome do pedal ou amplificador. Quem gerou o `models.json` antes precisa rodar de novo.
 
+**rig.md** guarda o seu equipamento. Copie `ampero/rig.example.md` para `ampero/rig.md` e preencha guitarra, captadores, efeitos externos no FX loop e caminho de saída. A IA lê o arquivo antes de montar um timbre e também pode editá-lo durante a conversa (o conteúdo anterior vai para `rig.md.bak`). O arquivo fica só no seu PC e não entra no git.
+
 Detalhes do protocolo no topo de `ampero/hotone.py`. O dump de patch vem comprimido em LZO1X (`ampero/lzo.py`).
 
 ## chocolate: M-Vave Chocolate Plus

@@ -138,6 +138,8 @@ python ampero/make_models.py
 
 It picks the newest editor database on its own and also stores each model's description and original gear, so the AI can search by pedal or amp name. If you generated `models.json` earlier, run it again.
 
+**rig.md** holds your own gear. Copy `ampero/rig.example.md` to `ampero/rig.md` and fill in your guitar, pickups, external effects in the FX loop and output path. The AI reads it before building a tone, and it can also edit the file during a chat (the content before a change goes to `rig.md.bak`). The file stays on your PC and is not in git.
+
 Protocol details at the top of `ampero/hotone.py`. The patch dump is LZO1X-compressed (`ampero/lzo.py`).
 
 ## chocolate: M-Vave Chocolate Plus
