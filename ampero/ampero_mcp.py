@@ -31,7 +31,9 @@ mcp = MCPServer("ampero", instructions=(
     "e cena valem na hora mas NÃO são salvas no patch: trocar de patch descarta tudo. "
     "SysEx writes are enabled only when AMPERO_FIRMWARE names a verified firmware version. "
     "Just before the first edit of a patch, a snapshot of it is saved in ampero/backups/auto/. "
-    "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot."))
+    "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot. "
+    "Selecting the same patch again keeps the edits; select_patch, step_patch and step_bank refuse to leave a "
+    "patch with unsaved edits unless discard=True."))
 
 PORT_HINT = "Ampero"
 # SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
@@ -44,6 +46,8 @@ _lock = threading.RLock()
 _out: mido.ports.BaseOutput | None = None
 # patch index -> autobackup.save_snapshot result; lives only as long as this server process
 _snapshots: dict[int, dict] = {}
+# patch indexes edited in this session and not saved yet (leaving the patch drops these edits)
+_dirty: set[int] = set()
 
 SLOTS = ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6"]
 SLOT_CC = {name: 48 + i for i, name in enumerate(SLOTS)}
@@ -153,42 +157,95 @@ def status() -> dict:
     }
 
 
-@mcp.tool()
-@_serialized
-def select_patch(patch: str) -> str:
-    """Troca para um patch. Aceita 'A05-1' (banco 00-99, patch 1-3) ou índice 0-299."""
-    idx = _patch_index(patch)
+def _send_select(idx: int) -> None:
     _send(_cc(0, idx // 128), mido.Message("program_change", program=idx % 128, channel=CHANNEL))
-    return f"Patch {_patch_label(idx)} enviado (CC0={idx // 128}, PC={idx % 128})."
+
+
+def _read_current_index() -> int:
+    return _u32_reply(_request(0x00090000))
+
+
+def _leaving_guard(discard: bool) -> int | None:
+    """Index of the patch about to be left. Raises (nothing sent) if it has unsaved edits and discard is False.
+    With no unsaved edits tracked, a failed read returns None instead of blocking the move."""
+    try:
+        cur = _read_current_index()
+    except Exception:
+        if _dirty:
+            raise
+        return None
+    if cur in _dirty and not discard:
+        raise ValueError(f"{_patch_label(cur)} has unsaved edits. Nothing was sent. "
+                         "Save them with save_patch, or call again with discard=True to drop them.")
+    return cur
 
 
 @mcp.tool()
 @_serialized
-def step_patch(direction: str) -> str:
-    """Patch anterior ou seguinte. direction: 'next' ou 'prev'."""
+def select_patch(patch: str, discard: bool = False) -> str:
+    """Troca para um patch. Aceita 'A05-1' (banco 00-99, patch 1-3) ou índice 0-299.
+    discard: refused while the current patch has unsaved edits unless discard=True (edits are dropped).
+    With the same patch and discard=True, the tool goes to a neighbour patch and back to really drop the edits;
+    selecting the same patch alone keeps them."""
+    idx = _patch_index(patch)
+    cur = _leaving_guard(discard)
+    if cur == idx and discard:
+        other = idx + 1 if idx < 299 else idx - 1
+        _send_select(other)
+        _wait_quiet()
+        _send_select(idx)
+        _dirty.discard(idx)
+        return (f"Patch {_patch_label(idx)} enviado (CC0={idx // 128}, PC={idx % 128}); "
+                "edits discarded by switching away and back.")
+    _send_select(idx)
+    if cur is not None:
+        _dirty.discard(cur)
+    msg = f"Patch {_patch_label(idx)} enviado (CC0={idx // 128}, PC={idx % 128})."
+    if cur == idx:
+        msg += " Selecting the same patch does not discard edits."
+    return msg
+
+
+@mcp.tool()
+@_serialized
+def step_patch(direction: str, discard: bool = False) -> str:
+    """Patch anterior ou seguinte. direction: 'next' ou 'prev'.
+    discard: refused while the current patch has unsaved edits unless discard=True (edits are dropped)."""
     cc = {"next": 27, "prev": 26}[direction]
+    cur = _leaving_guard(discard)
     _send(_cc(cc, 127))
+    if cur is not None:
+        _dirty.discard(cur)
     return f"Patch {direction} enviado."
 
 
 @mcp.tool()
 @_serialized
-def step_bank(direction: str, wait_mode: bool = False) -> str:
-    """Banco anterior ou seguinte. direction: 'next' ou 'prev'. wait_mode: só troca o banco sem carregar o patch."""
+def step_bank(direction: str, wait_mode: bool = False, discard: bool = False) -> str:
+    """Banco anterior ou seguinte. direction: 'next' ou 'prev'. wait_mode: só troca o banco sem carregar o patch.
+    discard: without wait_mode, refused while the current patch has unsaved edits unless discard=True
+    (edits are dropped). wait_mode does not load a patch, so it is not guarded."""
     cc = {("prev", False): 22, ("next", False): 23, ("prev", True): 24, ("next", True): 25}[(direction, wait_mode)]
+    cur = None if wait_mode else _leaving_guard(discard)
     _send(_cc(cc, 127))
+    if cur is not None:
+        _dirty.discard(cur)
     return f"Banco {direction} enviado{' (modo espera)' if wait_mode else ''}."
 
 
 @mcp.tool()
 @_serialized
 def set_slot(slot: str, on: bool) -> str:
-    """Liga/desliga um slot da cadeia de efeitos. slot: A1-A6 (linha de cima) ou B1-B6 (linha de baixo)."""
+    """Liga/desliga um slot da cadeia de efeitos. slot: A1-A6 (linha de cima) ou B1-B6 (linha de baixo).
+    The edit is not saved; leaving the patch (select_patch, step_patch, step_bank) is refused until
+    save_patch or discard=True."""
     key = slot.strip().upper()
     if key not in SLOT_CC:
         raise ValueError(f"Slot inválido: {slot}. Use {', '.join(SLOTS)}.")
     note = _snapshot_current()
+    idx = _read_current_index()
     _send(_cc(SLOT_CC[key], _onoff(on)))
+    _dirty.add(idx)
     return f"Slot {key} {'ligado' if on else 'desligado'}." + _with_note(note)
 
 
@@ -231,7 +288,9 @@ def tap_tempo(bpm: int | None = None, taps: int = 4) -> str:
 def set_patch_volume(volume: int) -> str:
     """Volume do patch atual (0-100)."""
     note = _snapshot_current()
+    idx = _read_current_index()
     _send(_cc(7, max(0, min(100, volume))))
+    _dirty.add(idx)
     return f"Volume do patch {volume}." + _with_note(note)
 
 
@@ -555,6 +614,7 @@ def set_param(slot: str, param: str, value: float) -> str:
     snap_note = _ensure_snapshot(idx, body)
     _wait_quiet()
     _send_sysex(hotone.param_msg(sid, w["id"], float(value)))
+    _dirty.add(idx)
     _wait_quiet()
     _, after = _current_patch()
     if after["order"] != p["order"]:
@@ -636,6 +696,7 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
     before_route = _routing_type(p)
     _wait_quiet()
     _send_sysex(hotone.model_msg(sid, m["module"], m["code"]))
+    _dirty.add(idx)
     _wait_quiet()
     _, after = _current_patch()
     if after["order"] != p["order"]:
@@ -667,7 +728,7 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
         changed = unexpected
     if changed:
         raise _write_mismatch("set_model", f"unexpected change in slot(s) {', '.join(changed)}.")
-    if before_mod != 0xFF:
+    if before_mod == m["module"]:
         lvl = _level_note(before_code, m["code"], p["params"][scene][sid], after["params"][scene][sid])
         if lvl:
             notes.append(lvl)
@@ -677,6 +738,31 @@ def set_model(slot: str, model: str, module: str | None = None) -> str:
     extra = (" Notes: " + " ".join(notes)) if notes else ""
     return (f"{slot.upper()} agora é {m['name']} ({MODULE_NAME[m['module']]}), ligado, knobs no padrão (não salvo). "
             "Verified by read-back." + extra + _with_note(snap_note))
+
+
+@mcp.tool()
+@_serialized
+def bypass_all() -> str:
+    """Stand-in for "reset the patch": turns off all 12 slots (A1-B6) in the current scene with the same CC
+    as set_slot. The blocks stay in the patch, only bypassed. To build a new tone, overwrite the slots
+    (set_model / set_param) and turn on the ones you want. If the patch started as Empty, call
+    select_patch(current patch, discard=True) to return to the truly empty state. Does not save."""
+    note = _snapshot_current()
+    idx = _read_current_index()
+    for key in SLOTS:
+        _send(_cc(SLOT_CC[key], 0))
+    _dirty.add(idx)
+    _wait_quiet()
+    _, p = _current_patch()
+    scene = _current_scene()
+    still_on = []
+    for pos in range(len(POSITIONS)):
+        sid = p["order"][pos]
+        if p["modules"][sid] != 0xFF and p["onoff"][scene][sid]:
+            still_on.append(POSITIONS[pos])
+    if still_on:
+        raise RuntimeError(f"bypass_all: slots still on after sending: {', '.join(still_on)}. Nothing was saved.")
+    return "All slots bypassed (not saved)." + _with_note(note)
 
 
 @mcp.tool()
@@ -726,6 +812,8 @@ def save_patch(slot: str | None = None, name: str | None = None) -> str:
         undo = f" To undo, import {_snapshots[idx]['prst']} with Import Patch in the official editor."
     _wait_quiet()
     _send_sysex(hotone.save_msg(target, clean))
+    _dirty.discard(target)
+    _dirty.discard(idx)
     _snapshots.pop(target, None)  # the saved state is the new baseline: the next edit takes a new snapshot
     time.sleep(0.5)
     _wait_quiet()
