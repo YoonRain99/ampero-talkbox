@@ -136,6 +136,8 @@ official editor installed, generate it with:
 python ampero/make_models.py
 ```
 
+It picks the newest editor database on its own and also stores each model's description and original gear, so the AI can search by pedal or amp name. If you generated `models.json` earlier, run it again.
+
 Protocol details at the top of `ampero/hotone.py`. The patch dump is LZO1X-compressed (`ampero/lzo.py`).
 
 ## chocolate: M-Vave Chocolate Plus

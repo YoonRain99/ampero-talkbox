@@ -90,6 +90,8 @@ editor oficial instalado, gere com:
 python ampero/make_models.py
 ```
 
+Ele escolhe sozinho o banco mais novo do editor e guarda também a descrição e o equipamento original de cada modelo, para a IA buscar pelo nome do pedal ou amplificador. Quem gerou o `models.json` antes precisa rodar de novo.
+
 Detalhes do protocolo no topo de `ampero/hotone.py`. O dump de patch vem comprimido em LZO1X (`ampero/lzo.py`).
 
 ## chocolate: M-Vave Chocolate Plus

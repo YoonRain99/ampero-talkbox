@@ -19,11 +19,13 @@ import unicodedata
 
 import mido
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import autobackup  # noqa: E402
 import hotone  # noqa: E402
 import lzo  # noqa: E402
+import tone_terms as tone_terms_table  # noqa: E402
 
 mcp = MCPServer("ampero", instructions=(
     "Controla a Hotone Ampero II Stomp por USB MIDI. Patches no formato A00-1 a A99-3; slots A1-A6 (linha de "
@@ -33,7 +35,9 @@ mcp = MCPServer("ampero", instructions=(
     "Just before the first edit of a patch, a snapshot of it is saved in ampero/backups/auto/. "
     "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot. "
     "Selecting the same patch again keeps the edits; select_patch, step_patch and step_bank refuse to leave a "
-    "patch with unsaved edits unless discard=True."))
+    "patch with unsaved edits unless discard=True. "
+    "When the user describes the sound in Korean tone words, call tone_terms before touching any knob; change one "
+    "knob per turn and wait for the user's verdict before the next move."))
 
 PORT_HINT = "Ampero"
 # SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
@@ -67,10 +71,14 @@ LOOPER_CC = {
 
 def _serialized(fn):
     # One tool = one transaction: concurrent calls must not steal each other's replies or write mid-dump.
+    # Also turns ValueError/RuntimeError/TimeoutError into ToolError: mcp 2.x hides the message of any other exception.
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _lock:
-            return fn(*args, **kwargs)
+            try:
+                return fn(*args, **kwargs)
+            except (ValueError, RuntimeError, TimeoutError) as exc:
+                raise ToolError(str(exc)) from exc
     return wrapper
 
 
@@ -178,6 +186,20 @@ def _leaving_guard(discard: bool) -> int | None:
         raise ValueError(f"{_patch_label(cur)} has unsaved edits. Nothing was sent. "
                          "Save them with save_patch, or call again with discard=True to drop them.")
     return cur
+
+
+@mcp.tool()
+@_serialized
+def tone_terms(words: str | None = None) -> dict:
+    """Look up the Korean tone-expression table. Call it when the user describes the sound in Korean, before
+    changing any knob. Pass the user's words as they wrote them (e.g. "좀 먹먹한데"); omit words to get the rules
+    and an index of all expressions. Each matched row gives the current sound state the phrase implies, the knob
+    to touch first (editor names), a question to ask when the phrase can mean two things, and the evidence grade.
+    A complaint means move the opposite way; "더 ~하게" means move the same way. Change one knob per turn and wait
+    for the user's verdict. A row marked "뜻 확인 필요" moves nothing: ask the user instead. An expression not in
+    the table: ask what it means, then offer to add a row. Matching is best effort (Korean conjugation); always
+    check the returned index for expressions the match missed."""
+    return tone_terms_table.lookup(words)
 
 
 @mcp.tool()
@@ -535,6 +557,10 @@ def _resolve_slot(slot: str) -> int:
     return POSITIONS.index(key)
 
 
+def _plain(text: str) -> str:
+    return re.sub("[®™*]", "", text).lower().strip()
+
+
 def _find_model(name: str, module: str | None = None) -> dict:
     n = name.strip().lower()
     pool = [m for m in _db["models"] if module is None or MODULE_NAME[m["module"]].lower() == module.lower()]
@@ -851,17 +877,38 @@ def list_models(module: str | None = None, search: str | None = None) -> list[st
     """Lista modelos de efeito. module: DYN, FREQ, WAH, DRV, AMP, PRE AMP, CAB, IR, EQ, MOD, DLY, RVB, ...;
     search filtra pelo nome. Mostra os knobs de cada um.
 
+    search also matches the original gear a model is based on (e.g. OCD, Tube Screamer), not only the model name.
     Each knob is shown as "name min~max (default)", plus " option" for list/switch knobs. Check the range
     before sending a value; units are not in the data, so judge scale from the default."""
+    needle = _plain(search) if search else ""
     rows = []
     for m in _db["models"]:
         if module and MODULE_NAME[m["module"]].lower() != module.lower():
             continue
-        if search and search.lower() not in m["name"].lower():
+        based = m.get("based_on")
+        if needle and needle not in _plain(m["name"]) and needle not in _plain(based or ""):
             continue
         knobs = ", ".join(f"{w['name']} {_range_text(w)}" for w in m["params"])
-        rows.append(f"{MODULE_NAME[m['module']]} | {m['name']} | {knobs}")
+        label = f"{m['name']} ({based})" if based else m["name"]
+        rows.append(f"{MODULE_NAME[m['module']]} | {label} | {knobs}")
     return rows[:200]
+
+
+@mcp.tool()
+@_serialized
+def describe_model(model: str, module: str | None = None) -> dict:
+    """Describe one effect model: the original gear it is based on and what its knobs do.
+
+    Call it when choosing a model or when you need the meaning or unit of a knob (e.g. maximum boost in dB).
+    The text comes from the Hotone editor: summarize it in your own words, do not quote it verbatim.
+    module narrows the name match (DRV, AMP, CAB, ...)."""
+    m = _find_model(model, module)
+    out = {"module": MODULE_NAME[m["module"]], "model": m["name"], "based_on": m.get("based_on"),
+           "desc": m.get("desc"), "description": m.get("description"),
+           "params": [f"{w['name']} {_range_text(w)}" for w in m["params"]]}
+    if "desc" not in m:
+        out["note"] = "models.json has no descriptions. Run python ampero/make_models.py again."
+    return out
 
 
 @mcp.tool()
