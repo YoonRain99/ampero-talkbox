@@ -26,6 +26,17 @@ def _latest() -> str:
     return max(files, key=_version)
 
 
+def _param(w: dict) -> dict:
+    """Knob entry for models.json. sync_target: id of the knob this Sync switch drives; sync_default: note index when Sync turns on."""
+    out = {"name": w["Name"], "id": int(w["ID"]), "min": float(w["DisplayMin"]),
+           "max": float(w["DisplayMax"]), "type": int(w["Type"]), "default": float(w["DefaultValue"])}
+    if w.get("Sync") not in (None, ""):
+        out["sync_target"] = int(w["Sync"])
+    if w.get("SyncDefault") not in (None, ""):
+        out["sync_default"] = int(w["SyncDefault"])
+    return out
+
+
 _BASED = re.compile(r"based on\s+(.+?)(?:\.(?:\s|$)|[\r\n]|$)", re.I)
 
 
@@ -57,9 +68,7 @@ for c in cat:
         models.append({
             "module": mi, "name": a["Name"], "code": int(a["Code"]), "classify": a.get("classify", ""),
             "desc": desc, "description": text, "based_on": _based_on(desc, text),
-            "params": [{"name": w["Name"], "id": int(w["ID"]), "min": float(w["DisplayMin"]),
-                        "max": float(w["DisplayMax"]), "type": int(w["Type"]), "default": float(w["DefaultValue"])}
-                       for w in ws if isinstance(w, dict)],
+            "params": [_param(w) for w in ws if isinstance(w, dict)],
         })
 json.dump({"source": f"Ampero II editor, {os.path.basename(src)}", "modules": modules, "models": models},
           open(dst, "w", encoding="utf-8"), ensure_ascii=False)

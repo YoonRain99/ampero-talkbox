@@ -54,6 +54,13 @@ _snapshots: dict[int, dict] = {}
 _dirty: set[int] = set()
 
 SLOTS = ["A1", "A2", "A3", "A4", "A5", "A6", "B1", "B2", "B3", "B4", "B5", "B6"]
+# Note divisions a Time/Rate/Speed knob takes while its Sync switch is on (index = knob value).
+# Evidence: (1) the order of the "Tap Tempo and Tap Divide" table in the Ampero II Stage manual (firmware V1.5.1),
+# which also lists 1/4 as the default; (2) editor DB: Infidelay 1 Time 2/3/4 have SyncDefault 7/8/5 and the model
+# text says "Time 2=1/8, Time 3=1/8D, Time 4=1/4D"; (3) on the device (2.5.0) turning Sync on gave 4 (=1/4).
+# The maximum, 10 (1/16), comes from the manual only: not yet checked on the Stomp.
+TAP_DIVIDES = ("1/1", "1/2", "1/2D", "1/2T", "1/4", "1/4D", "1/4T", "1/8", "1/8D", "1/8T", "1/16")
+SYNC_DEFAULT_DIVIDE = 4  # 1/4, used when the editor DB has no SyncDefault for the knob
 SLOT_CC = {name: 48 + i for i, name in enumerate(SLOTS)}
 
 LOOPER_CC = {
@@ -282,7 +289,11 @@ def tuner(on: bool) -> str:
 @mcp.tool()
 @_serialized
 def set_tempo(bpm: int) -> str:
-    """Define o BPM global (40-300)."""
+    """Sets the patch tempo of the current scene (40-300). Verified on 2.5.0: the tempo is stored per scene inside
+    the patch and is kept by save_patch. Scenes 2 and 3 follow scene 1 until given their own value, so set it on
+    scene 1. Delay and modulation knobs follow the tempo only while their Sync switch is on. If the pedal's
+    GLOBAL TEMPO setting is on, one global tempo replaces every patch tempo (per the Ampero II Stage manual;
+    not verified on the Stomp)."""
     if not 40 <= bpm <= 300:
         raise ValueError("BPM entre 40 e 300.")
     msb, lsb = (0, bpm) if bpm <= 127 else (1, bpm - 128) if bpm <= 255 else (2, bpm - 256)
@@ -528,6 +539,36 @@ def _current_scene() -> int:
     return _u32_reply(_request(hotone.CMD_SCENE))
 
 
+def _sync_switch(model: dict, knob: dict) -> dict | None:
+    """The Sync switch widget of model that drives knob, or None (also when models.json predates sync_target)."""
+    return next((s for s in model["params"] if s.get("sync_target") == knob["id"]), None)
+
+
+def _sync_map(model: dict) -> dict:
+    """{switch name: knob name} for every Sync switch of the model."""
+    by_id = {w["id"]: w["name"] for w in model["params"]}
+    return {s["name"]: by_id[s["sync_target"]] for s in model["params"]
+            if s.get("sync_target") in by_id}
+
+
+def _tap_divide_index(value) -> int:
+    """User value for a knob whose Sync is on -> note index. Accepts '1/8D' (case and spaces ignored) or an int 0-10."""
+    if isinstance(value, str):
+        key = "".join(value.split()).upper()
+        if key in TAP_DIVIDES:
+            return TAP_DIVIDES.index(key)
+    elif (not isinstance(value, bool) and isinstance(value, (int, float)) and value == int(value)
+          and 0 <= value < len(TAP_DIVIDES)):
+        return int(value)
+    raise ValueError(f"Com Sync ligado o valor é uma divisão de nota: {', '.join(TAP_DIVIDES)} "
+                     f"(ou o número 0-{len(TAP_DIVIDES) - 1}). Recebido: {value!r}.")
+
+
+def _sync_on(model: dict, knob: dict, vals) -> bool:
+    switch = _sync_switch(model, knob)
+    return switch is not None and vals[switch["id"]] >= 0.5
+
+
 def _range_text(w: dict) -> str:
     """'min~max (default)' for a knob; ' option' is appended when type != 0 (list or switch)."""
     text = f"{w['min']:g}~{w['max']:g} ({w['default']:g})"
@@ -547,6 +588,16 @@ def _slot_info(p: dict, pos: int, scene: int) -> dict:
         vals = p["params"][scene][sid]
         info["params"] = {w["name"]: round(vals[w["id"]], 2) for w in model["params"]}
         info["ranges"] = {w["name"]: _range_text(w) for w in model["params"]}
+        tap = {}
+        for w in model["params"]:
+            if _sync_on(model, w, vals):
+                n = int(round(vals[w["id"]]))
+                if 0 <= n < len(TAP_DIVIDES):
+                    tap[w["name"]] = TAP_DIVIDES[n]
+                dflt = TAP_DIVIDES[w.get("sync_default", SYNC_DEFAULT_DIVIDE)]
+                info["ranges"][w["name"]] = f"Sync on, notes: {', '.join(TAP_DIVIDES)} (default {dflt})"
+        if tap:
+            info["tap_divide"] = tap
     return info
 
 
@@ -588,7 +639,9 @@ def read_patch() -> dict:
     user before "fixing" it.
 
     Each slot has "ranges" ("min~max (default)", plus " option" for list/switch knobs): check it before
-    sending a value. Units are not in the data, so judge scale from the default."""
+    sending a value. Units are not in the data, so judge scale from the default.
+    A knob whose Sync switch is on keeps its number in "params" and also appears in "tap_divide" as a note
+    (e.g. {"Time": "1/4"}); its "ranges" entry lists the notes."""
     idx, p = _current_patch()
     scene = _current_scene()
     routing = hotone.routing_paths(p["routing"])
@@ -629,10 +682,15 @@ def select_scene(scene: int) -> str:
 
 @mcp.tool()
 @_serialized
-def set_param(slot: str, param: str, value: float) -> str:
+def set_param(slot: str, param: str, value: float | str) -> str:
     """Gira um knob de um slot. slot: A1-B6; param: nome do knob (ex.: 'Gain', 'Bass', 'Mix');
     value: na escala do editor (normalmente 0-100; listas e chaves usam o número da opção, a partir de 0).
-    A mudança vale na hora, mas não é salva no patch."""
+    A mudança vale na hora, mas não é salva no patch.
+
+    A Time/Rate/Speed knob whose Sync switch is on takes a note such as '1/8D' (case and spaces ignored;
+    the number 0-10 also works). Turning Sync on resets the knob to its default note (usually 1/4).
+    With Sync off, send numbers as usual; a note string is refused until the Sync switch is set to 1.
+    describe_model lists each model's Sync switches."""
     _require_verified_firmware()
     pos = _resolve_slot(slot)
     scene = _current_scene()
@@ -645,7 +703,16 @@ def set_param(slot: str, param: str, value: float) -> str:
     w = next((w for w in model["params"] if w["name"].lower() == param.strip().lower()), None)
     if not w:
         raise ValueError(f"{model['name']} não tem '{param}'. Knobs: {', '.join(x['name'] for x in model['params'])}.")
-    if not w["min"] <= value <= w["max"]:
+    shown = None
+    if _sync_on(model, w, p["params"][scene][sid]):
+        value = float(_tap_divide_index(value))
+        shown = TAP_DIVIDES[int(value)]
+    elif isinstance(value, str):
+        switch = _sync_switch(model, w)
+        if switch:
+            raise ValueError(f"{w['name']} só aceita nota (ex.: '1/8D') com Sync ligado: ponha {switch['name']} em 1 antes.")
+        raise ValueError(f"{w['name']} vai de {w['min']:g} a {w['max']:g}.")
+    elif not w["min"] <= value <= w["max"]:
         raise ValueError(f"{w['name']} vai de {w['min']:g} a {w['max']:g}.")
     snap_note = _ensure_snapshot(idx, body)
     _wait_quiet()
@@ -666,7 +733,8 @@ def set_param(slot: str, param: str, value: float) -> str:
         for i in range(25):
             if (s, i) != (scene, w["id"]) and not _same_float(p["params"][s][sid][i], after["params"][s][sid][i]):
                 notes.append(f"scene {s + 1} param id {i}")
-    msg = f"{slot.upper()} {model['name']}: {w['name']} = {value:g} (não salvo). Verified by read-back."
+    label = f"{shown} (número {value:g})" if shown else f"{value:g}"
+    msg = f"{slot.upper()} {model['name']}: {w['name']} = {label} (não salvo). Verified by read-back."
     if notes:
         msg += " Note: the read-back also shows changes in the same slot at " + ", ".join(notes) + "."
     return msg + _with_note(snap_note)
@@ -906,6 +974,9 @@ def describe_model(model: str, module: str | None = None) -> dict:
     out = {"module": MODULE_NAME[m["module"]], "model": m["name"], "based_on": m.get("based_on"),
            "desc": m.get("desc"), "description": m.get("description"),
            "params": [f"{w['name']} {_range_text(w)}" for w in m["params"]]}
+    sync = _sync_map(m)
+    if sync:
+        out["sync"] = sync
     if "desc" not in m:
         out["note"] = "models.json has no descriptions. Run python ampero/make_models.py again."
     return out
