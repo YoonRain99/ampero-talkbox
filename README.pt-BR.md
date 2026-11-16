@@ -94,6 +94,8 @@ Ele escolhe sozinho o banco mais novo do editor e guarda também a descrição e
 
 **rig.md** guarda o seu equipamento. Copie `ampero/rig.example.md` para `ampero/rig.md` e preencha guitarra, captadores, efeitos externos no FX loop e caminho de saída. A IA lê o arquivo antes de montar um timbre e também pode editá-lo durante a conversa (o conteúdo anterior vai para `rig.md.bak`). O arquivo fica só no seu PC e não entra no git.
 
+**Medição de volume.** O `measure_level` precisa do ffmpeg. Ele grava a entrada de áudio USB da pedaleira por alguns segundos e guarda só os números de volume, não a gravação. Use `AMPERO_AUDIO_DEVICE` ou `AMPERO_FFMPEG` para trocar o nome da entrada ou o caminho do ffmpeg.
+
 Detalhes do protocolo no topo de `ampero/hotone.py`. O dump de patch vem comprimido em LZO1X (`ampero/lzo.py`).
 
 ## chocolate: M-Vave Chocolate Plus

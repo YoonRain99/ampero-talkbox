@@ -25,6 +25,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import autobackup  # noqa: E402
 import hotone  # noqa: E402
+import level as level_meter  # noqa: E402
 import lzo  # noqa: E402
 import tone_terms as tone_terms_table  # noqa: E402
 
@@ -48,7 +49,8 @@ mcp = MCPServer("ampero", instructions=(
     "leave Sync off, set ms and say so. Change one knob per turn and wait for the user's verdict. Keep loudness "
     "constant: when raising a gain-type knob (boost Gain, an amp Volume without master, drive Gain), lower that "
     "block's or the next block's output in the same turn and ask whether the level matches; on a peak, undo the "
-    "last gain move first."))
+    "last gain move first. If the user can play, run measure_level with the same playing before and after a change "
+    "and adjust the output until the loudness matches."))
 
 RIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.md")
 RIG_EXAMPLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.example.md")
@@ -366,6 +368,21 @@ def set_patch_volume(volume: int) -> str:
     _send(_cc(7, max(0, min(100, volume))))
     _dirty.add(idx)
     return f"Volume do patch {volume}." + _with_note(note)
+
+
+@mcp.tool()
+@_serialized
+def measure_level(seconds: float = 5) -> dict:
+    """Record the pedal's USB audio output (the PC's recording device) for a few seconds and return only loudness
+    numbers. The recording is not saved. The AI cannot hear, so use this to match loudness. Ask the user to start
+    playing the same chord or phrase at the same strength, repeatedly, and call this while they play. Measure
+    before and after changing a knob with the same playing, then close the gap with an output knob (Volume,
+    Level, Master or set_patch_volume). The same applies when matching another patch to a reference patch the
+    user picked. A difference in playing strength is measurement error. Needs ffmpeg (AMPERO_FFMPEG and
+    AMPERO_AUDIO_DEVICE can override the path and the input name). seconds: 1-30."""
+    if not 1 <= seconds <= 30:
+        raise ValueError("seconds must be between 1 and 30.")
+    return level_meter.measure(seconds)
 
 
 @mcp.tool()
