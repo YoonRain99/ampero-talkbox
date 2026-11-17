@@ -7,6 +7,7 @@ O editor Ampero II pode ficar aberto ao mesmo tempo.
 """
 from __future__ import annotations
 
+import datetime
 import functools
 import json
 import os
@@ -16,6 +17,7 @@ import struct
 import sys
 import threading
 import time
+import traceback
 import unicodedata
 
 import mido
@@ -55,6 +57,8 @@ mcp = MCPServer("ampero", instructions=(
 RIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.md")
 RIG_EXAMPLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.example.md")
 PORT_HINT = "Ampero"
+# Tracebacks of unexpected tool errors are appended here (see _serialized).
+ERROR_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "errors.log")
 # SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
 # may shift between versions, so a write on an undeclared version could land in the wrong slot.
 VERIFIED_FIRMWARE = ("2.5.0",)
@@ -93,15 +97,39 @@ LOOPER_CC = {
 
 def _serialized(fn):
     # One tool = one transaction: concurrent calls must not steal each other's replies or write mid-dump.
-    # Also turns ValueError/RuntimeError/TimeoutError into ToolError: mcp 2.x hides the message of any other exception.
+    # mcp 2.x hides the message of any exception that is not a ToolError, so every failure is converted here:
+    # - ToolError passes through untouched (no double wrapping).
+    # - ValueError/RuntimeError/TimeoutError are intended refusals: only the message goes to the AI.
+    # - Any other Exception is a bug: its traceback is appended to ERROR_LOG (read at call time, so tests can
+    #   swap it) and the AI gets the exception type and message. A failing log write never masks the error.
+    # BaseException (KeyboardInterrupt etc.) is not touched.
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         with _lock:
             try:
                 return fn(*args, **kwargs)
+            except ToolError:
+                raise
             except (ValueError, RuntimeError, TimeoutError) as exc:
                 raise ToolError(str(exc)) from exc
+            except Exception as exc:
+                _log_unexpected(fn, args, kwargs)
+                raise ToolError(
+                    f"{type(exc).__name__}: {exc} (unexpected error; traceback in ampero/logs/errors.log)"
+                ) from exc
     return wrapper
+
+
+def _log_unexpected(fn, args, kwargs) -> None:
+    # Must run inside the except block (uses traceback.format_exc). Never raises.
+    try:
+        path = ERROR_LOG
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"[{datetime.datetime.now().isoformat()}] tool={fn.__name__} "
+                    f"args={args!r} kwargs={kwargs!r}\n{traceback.format_exc()}\n")
+    except Exception:
+        pass
 
 
 def _find_port(names: list[str]) -> str | None:
@@ -486,14 +514,16 @@ def _send_sysex(msg: bytes, op: int = 0x12) -> None:
     _send(*[mido.Message("sysex", data=f[1:-1]) for f in hotone.frames(msg, op)])
 
 
-def _request(cmd: int, payload: bytes | None = None, timeout: float = 4.0) -> bytes:
-    """Pedido de leitura (op 0x11); devolve a carga da resposta com o mesmo cmd."""
+def _request(cmd: int, payload: bytes | None = None, timeout: float = 4.0, accept=None) -> bytes:
+    """Pedido de leitura (op 0x11); devolve a carga da resposta com o mesmo cmd.
+    accept (body -> bool), if given, filters same-cmd replies: rejected ones are skipped."""
     # Request-reply must be one transaction, so no other tool's reply or write interleaves.
     with _lock:
         name = _find_port(mido.get_input_names())
         if not name:
             raise RuntimeError("Porta de entrada da Ampero II não encontrada.")
         asm = hotone.Assembler()
+        ignored = 0
         with mido.open_input(name) as inp:
             _send_sysex(hotone.inner(cmd, payload), op=0x11)
             end = time.time() + timeout
@@ -505,9 +535,16 @@ def _request(cmd: int, payload: bytes | None = None, timeout: float = 4.0) -> by
                     if got:
                         c, body = hotone.split_inner(got[1])
                         if c == cmd:
-                            return body
+                            # The official editor open at the same time makes the pedal send other slots'
+                            # dumps with this same cmd; skip replies the caller rejects.
+                            if accept is None or accept(body):
+                                return body
+                            ignored += 1
                 time.sleep(0.003)
-    raise TimeoutError(f"A pedaleira não respondeu ao pedido {cmd:08x}.")
+    msg = f"A pedaleira não respondeu ao pedido {cmd:08x}."
+    if ignored:
+        msg += f" (ignored {ignored} {'reply' if ignored == 1 else 'replies'} with the same command)"
+    raise TimeoutError(msg)
 
 
 def _wait_quiet(quiet: float = 0.35, max_wait: float = 3.0) -> None:
@@ -530,11 +567,35 @@ def _u32_reply(body: bytes) -> int:
     return struct.unpack_from("<I", body, 1)[0]
 
 
+PATCH_PLAIN_LEN = 5072
+
+
+def _patch_plain_for(body: bytes, idx: int) -> bytes | None:
+    """Decompressed dump if body is a whole dump of slot idx, else None (other slot, truncated or corrupt)."""
+    try:
+        plain = hotone.decode_patch_dump(body)
+    except Exception:
+        return None
+    if len(plain) != PATCH_PLAIN_LEN or struct.unpack_from("<H", plain, 0)[0] != idx:
+        return None
+    return plain
+
+
 def _current_patch_raw() -> tuple[int, bytes, bytes]:
     """(index, compressed dump body, decompressed plain) of the patch in the edit buffer."""
     idx = _u32_reply(_request(0x00090000))
-    body = _request(hotone.CMD_PATCH, struct.pack("<I", idx))
-    return idx, body, hotone.decode_patch_dump(body)
+    got: list[bytes] = []
+
+    def accept(b: bytes) -> bool:
+        # The editor, if open, gets other slots' dumps with the same cmd on our port; keep only slot idx.
+        plain = _patch_plain_for(b, idx)
+        if plain is None:
+            return False
+        got.append(plain)
+        return True
+
+    body = _request(hotone.CMD_PATCH, struct.pack("<I", idx), accept=accept)
+    return idx, body, got[-1]
 
 
 def _current_patch() -> tuple[int, dict]:
@@ -777,15 +838,26 @@ def set_param(slot: str, param: str, value: float | str) -> str:
     _send_sysex(hotone.param_msg(sid, w["id"], float(value)))
     _dirty.add(idx)
     _wait_quiet()
-    _, after = _current_patch()
-    if after["order"] != p["order"]:
-        raise _write_mismatch("set_param", "the slot order changed.")
-    changed = _changed_slots(p, after, sid)
-    if changed:
-        raise _write_mismatch("set_param", f"unexpected change in slot(s) {', '.join(changed)}.")
-    got = after["params"][scene][sid][w["id"]]
-    if abs(got - value) > 1e-3 * max(1, abs(value)):
-        raise _write_mismatch("set_param", f"expected {w['name']} = {value:g} but read {got:g}.")
+
+    def readback_problem() -> tuple[dict, str | None]:
+        _, a = _current_patch()
+        if a["order"] != p["order"]:
+            return a, "the slot order changed."
+        ch = _changed_slots(p, a, sid)
+        if ch:
+            return a, f"unexpected change in slot(s) {', '.join(ch)}."
+        g = a["params"][scene][sid][w["id"]]
+        if abs(g - value) > 1e-3 * max(1, abs(value)):
+            return a, f"expected {w['name']} = {value:g} but read {g:g}."
+        return a, None
+
+    after, problem = readback_problem()
+    if problem:
+        # Retry once after the pedal goes quiet: a stray editor dump or a late update can skew one read.
+        _wait_quiet()
+        after, problem = readback_problem()
+        if problem:
+            raise _write_mismatch("set_param", problem)
     notes = []
     for s in range(3):
         for i in range(25):

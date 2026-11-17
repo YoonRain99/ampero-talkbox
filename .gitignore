@@ -24,5 +24,8 @@
 /ampero/rig.md
 /ampero/rig.md.bak
 
+# ampero-talkbox: server error logs (tracebacks) stay on the user's PC
+/ampero/logs/
+
 __pycache__/
 *.pyc
