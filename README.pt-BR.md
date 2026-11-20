@@ -74,11 +74,13 @@ Testado com firmware 2.4.0 e editor 1.4.0.
 - **CC (tabela do manual 1.3.0):** `select_patch`, `step_patch`, `step_bank`, `set_slot` (liga e desliga A1–B6),
   `tuner`, `set_tempo`, `tap_tempo`, `set_patch_volume`, `expression`, `quick_access`, `looper`, `device_mode`,
   `send_raw`.
-- **SysEx:** `read_patch` (cadeia, modelos, knobs e liga/desliga por cena), `list_patches`, `select_scene`,
+- **SysEx:** `read_patch` (cadeia, modelos, knobs, liga/desliga e volume do patch por cena), `list_patches`, `select_scene`,
   `set_param`, `set_model`, `save_patch`, `list_models`.
 - `listen` mostra o que a pedaleira manda.
 
 Mudanças de knob, modelo e cena valem na hora, mas só ficam no patch com `save_patch`.
+O volume do patch fica guardado por cena. As cenas 2 e 3 usam o volume da cena 1 até que `set_patch_volume` seja
+enviado com essa cena ativa.
 
 Na Stomp: GLOBAL > MIDI > MIDI IN SOURCE em "USB Only" ou "Mixed". O canal de entrada USB tem que bater com
 a variável `AMPERO_CHANNEL` (padrão 5).

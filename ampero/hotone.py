@@ -33,6 +33,13 @@ ROUTING_KIND_OFF = 4248
 SPLIT_OFF = 4702
 MIX_OFF = 4703
 ROUTING_SERIAL = 5
+# Patch volume (checked 2026-11-20, firmware 2.5.0, empty slots A34-1/A34-2): scene s (0..2) is one u8 (0..100, = CC 7)
+# at 3885 + 2*s; 3886/3888/3890 are 0 in all 300 backed-up slots, so read one byte, not u16.
+# 3900 is a bitmask: bit s set means scene s+1 has no own volume and uses scene 1's.
+# Bit 0 is always 1; an empty slot has 255.
+# CC 7 writes only the current scene's byte (bit cleared on scenes 2/3), so a following scene's byte can be stale.
+PATCH_VOLUME_OFF = 3885
+VOLUME_FOLLOW_OFF = 3900
 
 
 def inner(cmd: int, payload: bytes | None) -> bytes:
@@ -164,4 +171,12 @@ def parse_patch(p: bytes) -> dict:
     scenes = [p[4214 + 8 * s:4222 + 8 * s].split(b"\0")[0].decode("utf-8", "replace") for s in range(3)]
     return {"index": p[0], "name": name, "style": style, "order": order, "modules": modules,
             "codes": codes, "params": params, "onoff": onoff, "scene_names": scenes,
-            "routing": parse_routing(p)}
+            "routing": parse_routing(p),
+            "volumes": [p[PATCH_VOLUME_OFF + 2 * s] for s in range(3)],
+            "volume_follow": [False, bool(p[VOLUME_FOLLOW_OFF] & 2), bool(p[VOLUME_FOLLOW_OFF] & 4)]}
+
+
+def scene_volumes(p: dict) -> list[int]:
+    """Effective patch volume per scene from a parse_patch result: scenes that follow scene 1 use its value."""
+    v = p["volumes"]
+    return [v[0]] + [v[0] if p["volume_follow"][s] else v[s] for s in (1, 2)]

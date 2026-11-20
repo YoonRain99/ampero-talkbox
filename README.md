@@ -100,11 +100,13 @@ Tested with firmware 2.4.0 and editor 1.4.0.
 - **CC (table from manual 1.3.0):** `select_patch`, `step_patch`, `step_bank`, `set_slot` (turns A1–B6 on and off),
   `tuner`, `set_tempo`, `tap_tempo`, `set_patch_volume`, `expression`, `quick_access`, `looper`, `device_mode`,
   `send_raw`.
-- **SysEx:** `read_patch` (chain, models, knobs and on/off per scene), `list_patches`, `select_scene`,
+- **SysEx:** `read_patch` (chain, models, knobs, on/off and patch volume per scene), `list_patches`, `select_scene`,
   `set_param`, `set_model`, `save_patch`, `list_models`.
 - `listen` shows what the pedal sends.
 
 Knob, model and scene changes apply immediately, but they are only stored in the patch with `save_patch`.
+Patch volume is stored per scene. Scenes 2 and 3 use scene 1's volume until `set_patch_volume` is sent while that
+scene is active.
 
 ### Writes in this fork
 

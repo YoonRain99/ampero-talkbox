@@ -390,7 +390,9 @@ def tap_tempo(bpm: int | None = None, taps: int = 4) -> str:
 @mcp.tool()
 @_serialized
 def set_patch_volume(volume: int) -> str:
-    """Volume do patch atual (0-100)."""
+    """Patch volume of the current scene (0-100). Sent in scene 1, it also changes scenes 2 and 3 while they
+    follow scene 1 (read_patch lists them in patch_volume_follows_scene_1). Sent in scene 2 or 3, it gives that
+    scene its own volume, so later changes in scene 1 no longer reach it. Not saved in the patch until save_patch."""
     note = _snapshot_current()
     idx = _read_current_index()
     _send(_cc(7, max(0, min(100, volume))))
@@ -760,9 +762,14 @@ def read_patch() -> dict:
     Each slot has "ranges" ("min~max (default)", plus " option" for list/switch knobs): check it before
     sending a value. Units are not in the data, so judge scale from the default.
     A knob whose Sync switch is on keeps its number in "params" and also appears in "tap_divide" as a note
-    (e.g. {"Time": "1/4"}); its "ranges" entry lists the notes."""
+    (e.g. {"Time": "1/4"}); its "ranges" entry lists the notes.
+
+    "patch_volume" is the current scene's patch volume (0-100, the scale of set_patch_volume).
+    "patch_volume_by_scene" lists scenes 1-3. A scene listed in "patch_volume_follows_scene_1" has no
+    volume of its own and uses scene 1's."""
     idx, p = _current_patch()
     scene = _current_scene()
+    vols = hotone.scene_volumes(p)
     routing = hotone.routing_paths(p["routing"])
     if routing["type"] in ("split_mix", "split_no_mix"):
         routing["split_mode"] = p["routing"]["split_mode"]
@@ -770,6 +777,9 @@ def read_patch() -> dict:
     return {
         "patch": _patch_label(idx), "name": p["name"], "style": p["style"],
         "scene": scene + 1, "scene_names": p["scene_names"],
+        "patch_volume": vols[scene],
+        "patch_volume_by_scene": vols,
+        "patch_volume_follows_scene_1": [s + 1 for s in (1, 2) if p["volume_follow"][s]],
         "routing": routing,
         "slots": [_slot_info(p, pos, scene) for pos in range(12)],
     }
