@@ -53,6 +53,10 @@ def _based_on(desc: str, text: str):
     return None
 
 
+for _stream in (sys.stdout, sys.stderr):  # cp949 pipe/file: avoid UnicodeEncodeError
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(errors="replace")
+
 src = sys.argv[1] if len(sys.argv) > 1 else _latest()
 dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.json")
 cat = json.load(open(src, encoding="utf-8"))["PluginProperties"]["Modules"]["Catalog"]

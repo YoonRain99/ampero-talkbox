@@ -145,8 +145,9 @@ def _cmd_export(args) -> int:
 
 
 def main(argv=None) -> int:
-    if hasattr(sys.stdout, "reconfigure"):
-        sys.stdout.reconfigure(errors="replace")
+    for stream in (sys.stdout, sys.stderr):  # cp949 pipe/file: avoid UnicodeEncodeError
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     ap = argparse.ArgumentParser(description="Hotone editor .prst files")
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("show", help="print a .prst patch")

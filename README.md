@@ -161,25 +161,51 @@ Backups go to `chocolate/backups/` (outside the repository). Protocol and memory
 
 ## Install
 
-Python 3.11 or newer:
+You need Windows, Python 3.11 or newer, and the official Hotone Ampero II editor (the tools read its model list).
 
-```
-pip install mido python-rtmidi "mcp>=2"
-```
+1. Create a virtual environment in the repository folder and install the packages:
 
-Example registration in Claude Code (`~/.claude.json`, under `mcpServers`):
+   ```
+   python -m venv .venv
+   .venv\Scripts\python -m pip install mido python-rtmidi "mcp>=2"
+   ```
+
+2. Build `ampero/models.json` from the editor's data. The file stays on your PC and is not part of the repository:
+
+   ```
+   .venv\Scripts\python ampero\make_models.py
+   ```
+
+3. Optional: copy `ampero/rig.example.md` to `ampero/rig.md` and describe your gear; the `rig` tool reads it.
+   `measure_level` needs [ffmpeg](https://ffmpeg.org/) (`AMPERO_FFMPEG` sets its path, `AMPERO_AUDIO_DEVICE` the
+   recording device).
+
+4. Register the server in Claude Code. Write the paths with forward slashes: if you run the command with Claude
+   Code's `!` prefix, bash removes backslashes and the path breaks.
+
+   ```
+   claude mcp add ampero -s user -e AMPERO_FIRMWARE=2.5.0 -e AMPERO_CHANNEL=5 -- C:/path/to/ampero-talkbox/.venv/Scripts/python.exe C:/path/to/ampero-talkbox/ampero/ampero_mcp.py
+   ```
+
+   `AMPERO_CHANNEL` is the pedal's USB MIDI input channel (see the pedal settings above). `AMPERO_FIRMWARE` opens
+   the writes described in "Writes in this fork".
+
+5. Restart Claude Code. A session that is already running does not load a server added after it started. Check the
+   registration with `claude mcp get ampero`: it should show `Connected`.
+
+You can also register by hand in `~/.claude.json`, under `mcpServers`:
 
 ```json
 "ampero": {
   "type": "stdio",
-  "command": "python",
-  "args": ["C:\\path\\to\\ampero\\ampero_mcp.py"],
+  "command": "C:/path/to/ampero-talkbox/.venv/Scripts/python.exe",
+  "args": ["C:/path/to/ampero-talkbox/ampero/ampero_mcp.py"],
   "env": { "AMPERO_CHANNEL": "5", "AMPERO_FIRMWARE": "2.5.0" }
 },
 "chocolate": {
   "type": "stdio",
-  "command": "python",
-  "args": ["C:\\path\\to\\chocolate\\chocolate_mcp.py"]
+  "command": "C:/path/to/ampero-talkbox/.venv/Scripts/python.exe",
+  "args": ["C:/path/to/ampero-talkbox/chocolate/chocolate_mcp.py"]
 }
 ```
 
