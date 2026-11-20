@@ -16,18 +16,20 @@
 ## 대역·밝기
 | 표현 | 지금 상태 | 먼저 건드릴 곳 | 확인 질문 | 근거 |
 |---|---|---|---|---|
-| 먹먹하다, 답답하다 | 고역이나 상위 중역이 적다 (muffled). 게인이 많아 뭉쳤을 수도 있다 | 앰프 Treble·Presence, CAB Hi Cut. 안 되면 Gain | 고음이 막혔나요, 음이 뭉쳤나요 | 아카라이브·디시 글(원인이 서로 다름), Bartlett(muffled) |
+| 먹먹하다, 답답하다, 갑갑하다 | 고역이나 상위 중역이 적다 (muffled). 게인이 많아 뭉쳤을 수도 있다 | 앰프 Treble·Presence, CAB Hi Cut. 안 되면 Gain | 고음이 막혔나요, 음이 뭉쳤나요 | 아카라이브·디시 글(원인이 서로 다름), Bartlett(muffled), 제작자 실사용(2026-11-17, 갑갑하다는 Hi Cut 7000·Low Cut 100에서 나옴, 11-20 확인) |
 | 텁텁하다 | 저중역이 많다 (muddy, boxy) | CAB Low Cut, EQ 250Hz·400Hz 부근 | 먹먹하다와 같은 뜻인가요 | Bartlett(muddy 200-350Hz, boxy 250-600Hz), 제작자 실사용(2026-11-16) |
 | 벙벙하다, 붕붕거린다 | 저역이 많다 (boomy) | 앰프 Bass, EQ 125Hz 부근, CAB Low Cut | 없음 | 디시 글, Seymour Duncan, Bartlett(boomy 125Hz) |
 | 쨍하다, 쨍쨍하다 | 고역이 많다 (bright) | 앰프 Treble·Presence | 좋다는 뜻인가요, 과하다는 뜻인가요 | 아카라이브 글 |
 | 귀가 아프다, 찌른다 | 상위 중역·고역이 튄다 (icepick, harsh) | 앰프 Presence, CAB Hi Cut, EQ 3kHz 부근 | 쨍하다와 다른 뜻인가요 | Seymour Duncan, Guitar World, Bartlett(harsh 2-6kHz) |
 | 지글거린다 | 고역 질감이 거칠다 (fizz). 고역의 양과는 별개다 | CAB Hi Cut, 그다음 Gain | 좋다는 뜻인가요 | Seymour Duncan |
+| 걸린다 | 드라이브를 걸었을 때 미들이 빠지고 쏴 하는 고역이 남는다. 지글거린다와 가깝다(추정) | CAB Hi Cut을 조금씩 내림, 그다음 앰프 Middle(추정). 한 번에 7000까지 내리면 과했다 | 드라이브를 켰을 때만 그런가요 | 제작자 실사용(2026-11-17, 11-20 확인) |
 | 얇다, 가볍다 | 저역·저중역이 적다 (thin) | 앰프 Bass·Middle, CAB Low Cut | 없음 | Bartlett(thin, full 100-300Hz) |
 | 두껍다, 빵빵하다 | 저역·저중역이 많고 또렷하다 (fat) | 앰프 Bass·Middle | 없음 | Seymour Duncan |
 | 콧소리 난다 | 중역 한 곳이 튀어나왔다 (honky, nasal) | EQ 500Hz·1kHz 부근 | 텔레캐스터 특유의 트왱 쪽인가요 | Bartlett(honky 500-700Hz), Seymour Duncan(Twang) |
 | 미들이 빠졌다, 돈샤리 | 중역이 적다 (scoop) | 앰프 Middle | 없음 | 미드 스쿱 설명(Riffhard), 돈샤리는 추정 |
 | 따뜻하다 | 저역·저중역이 많고 고역이 부드럽다 (warm) | 앰프 Treble, Bass | 없음 | Seymour Duncan, Bartlett |
 | 부드럽다, 크리미하다 | 고역이 거칠지 않고 중역이 이어진다 (creamy, smooth) | 앰프 Treble·Presence, Middle | 없음 | Seymour Duncan |
+| 청량하다 | 고역이 막히지 않고 트였다. CAB Low Cut·Hi Cut을 둘 다 끈 상태(19·20001)에서 나온 말이다 | CAB Hi Cut·Low Cut | 시원하다와 같은 뜻인가요 | 제작자 실사용(2026-11-17, 11-20 확인) |
 | 시원하다, 시원시원하다 | 뜻 확인 필요. 가설은 고역이 트이고 저중역이 정리된 상태 | 뜻을 정하기 전엔 안 움직임 | 밝다는 뜻인가요, 넓다는 뜻인가요 | 제작자 실사용(2026-11-16, 가설) |
 
 ## 게인·질감
