@@ -1,3 +1,8 @@
+# /// script
+# requires-python = ">=3.11,<3.13"
+# dependencies = ["mcp>=2.3,<3", "mido>=1.3", "python-rtmidi>=1.5"]
+# ///
+# Upper bound <3.13: python-rtmidi 1.5.8 ships Windows wheels only up to cp312.
 """MCP para controlar a pedaleira Hotone Ampero II Stomp via USB MIDI.
 
 Usa a tabela "MIDI Control Information List" do manual oficial (firmware 1.3.0).
@@ -29,6 +34,8 @@ import autobackup  # noqa: E402
 import hotone  # noqa: E402
 import level as level_meter  # noqa: E402
 import lzo  # noqa: E402
+import make_models  # noqa: E402
+import paths  # noqa: E402
 import tone_terms as tone_terms_table  # noqa: E402
 
 mcp = MCPServer("ampero", instructions=(
@@ -36,7 +43,7 @@ mcp = MCPServer("ampero", instructions=(
     "cima) e B1-B6 (linha de baixo). Use read_patch antes de mexer em knob ou modelo. Mudanças de knob, modelo "
     "e cena valem na hora mas NÃO são salvas no patch: trocar de patch descarta tudo. "
     "SysEx writes are enabled only when AMPERO_FIRMWARE names a verified firmware version. "
-    "Just before the first edit of a patch, a snapshot of it is saved in ampero/backups/auto/. "
+    "Just before the first edit of a patch, a snapshot of it is saved in backups/auto/ under the data folder (AMPERO_HOME, shown as data_dir by status). "
     "save_patch only writes to the current patch (when a snapshot exists) or to an Empty slot. "
     "Selecting the same patch again keeps the edits; select_patch, step_patch and step_bank refuse to leave a "
     "patch with unsaved edits unless discard=True. "
@@ -54,11 +61,11 @@ mcp = MCPServer("ampero", instructions=(
     "last gain move first. If the user can play, run measure_level with the same playing before and after a change "
     "and adjust the output until the loudness matches."))
 
-RIG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.md")
-RIG_EXAMPLE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rig.example.md")
+RIG_PATH = os.path.join(paths.HOME, "rig.md")
+RIG_EXAMPLE_PATH = os.path.join(paths.CODE_DIR, "rig.example.md")
 PORT_HINT = "Ampero"
 # Tracebacks of unexpected tool errors are appended here (see _serialized).
-ERROR_LOG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logs", "errors.log")
+ERROR_LOG = os.path.join(paths.HOME, "logs", "errors.log")
 # SysEx writes (param, model, save, scene) were verified only on these firmware versions. The dump layout
 # may shift between versions, so a write on an undeclared version could land in the wrong slot.
 VERIFIED_FIRMWARE = ("2.5.0",)
@@ -115,7 +122,7 @@ def _serialized(fn):
             except Exception as exc:
                 _log_unexpected(fn, args, kwargs)
                 raise ToolError(
-                    f"{type(exc).__name__}: {exc} (unexpected error; traceback in ampero/logs/errors.log)"
+                    f"{type(exc).__name__}: {exc} (unexpected error; traceback in {ERROR_LOG})"
                 ) from exc
     return wrapper
 
@@ -210,6 +217,8 @@ def status() -> dict:
         "todas_entradas": ins,
         "canal_midi": CHANNEL + 1,
         "firmware_declared": FIRMWARE or None,
+        "data_dir": paths.HOME,
+        "models_json": ("ok, %d models" % len(_db["models"])) if not MODELS_JSON_ERROR else MODELS_JSON_ERROR,
         "sysex_writes_enabled": FIRMWARE in VERIFIED_FIRMWARE,
         "lembrete": "Na Stomp: MIDI IN SOURCE em USB Only ou Mixed, e Input Channel (USB) igual a canal_midi (ou Omni).",
     }
@@ -241,7 +250,7 @@ def _leaving_guard(discard: bool) -> int | None:
 @mcp.tool()
 @_serialized
 def rig(content: str | None = None) -> dict:
-    """The user's gear (guitar, pickups, external effects in the FX loop, output path), kept in ampero/rig.md.
+    """The user's gear (guitar, pickups, external effects in the FX loop, output path), kept in rig.md in the data folder (AMPERO_HOME, shown as data_dir by status).
     Read it before building or changing a tone and build for that gear. With no content it returns the file. When
     the user mentions gear, read first, show the user the merged new text, and write the whole file only after they
     agree. The file lives only on this PC and is not in git. Talks to no device."""
@@ -507,7 +516,40 @@ def send_raw(cc: int | None = None, value: int | None = None, program: int | Non
 # ---------- SysEx (protocolo do editor, ver hotone.py) ----------
 
 POSITIONS = SLOTS  # A1..A6 = posições 0-5 na tela, B1..B6 = 6-11
-_db = json.load(open(os.path.join(os.path.dirname(__file__), "models.json"), encoding="utf-8"))
+MODELS_PATH = os.path.join(paths.HOME, "models.json")
+MODELS_JSON_ERROR: str | None = None  # why models.json could not be loaded or built; None when it loaded
+
+
+def _load_models() -> dict:
+    """Load models.json, building it from the official editor data when missing. Never raises: on failure it
+    keeps the reason in MODELS_JSON_ERROR (stderr and ERROR_LOG, never stdout) and returns an empty database."""
+    global MODELS_JSON_ERROR
+    try:
+        if not os.path.isfile(MODELS_PATH):
+            make_models.build(dst=MODELS_PATH)
+        with open(MODELS_PATH, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception as exc:
+        MODELS_JSON_ERROR = f"models.json is missing: {type(exc).__name__}: {exc}"
+        print(f"ampero: {MODELS_JSON_ERROR}", file=sys.stderr)
+        try:
+            os.makedirs(os.path.dirname(ERROR_LOG), exist_ok=True)
+            with open(ERROR_LOG, "a", encoding="utf-8") as f:
+                f.write(f"[{datetime.datetime.now().isoformat()}] startup {MODELS_JSON_ERROR}\n")
+        except Exception:
+            pass
+        return {"modules": [], "models": []}
+
+
+_db = _load_models()
+
+
+def _require_models() -> None:
+    if MODELS_JSON_ERROR:
+        raise RuntimeError(f"{MODELS_JSON_ERROR.rstrip('.')}. Install the official Hotone Ampero II editor, "
+                           "then restart the MCP server.")
+
+
 MODULE_NAME = {m["index"]: m["name"] for m in _db["modules"]}
 MODEL_BY_CODE = {m["code"]: m for m in _db["models"]}
 
@@ -734,6 +776,7 @@ def _plain(text: str) -> str:
 
 
 def _find_model(name: str, module: str | None = None) -> dict:
+    _require_models()
     n = name.strip().lower()
     pool = [m for m in _db["models"] if module is None or MODULE_NAME[m["module"]].lower() == module.lower()]
     exact = [m for m in pool if m["name"].lower() == n]
@@ -774,7 +817,7 @@ def read_patch() -> dict:
     if routing["type"] in ("split_mix", "split_no_mix"):
         routing["split_mode"] = p["routing"]["split_mode"]
         routing["mix_mode"] = p["routing"]["mix_mode"]
-    return {
+    out = {
         "patch": _patch_label(idx), "name": p["name"], "style": p["style"],
         "scene": scene + 1, "scene_names": p["scene_names"],
         "patch_volume": vols[scene],
@@ -783,6 +826,9 @@ def read_patch() -> dict:
         "routing": routing,
         "slots": [_slot_info(p, pos, scene) for pos in range(12)],
     }
+    if MODELS_JSON_ERROR:
+        out["models_json_error"] = MODELS_JSON_ERROR
+    return out
 
 
 @mcp.tool()
@@ -821,6 +867,7 @@ def set_param(slot: str, param: str, value: float | str) -> str:
     With Sync off, send numbers as usual; a note string is refused until the Sync switch is set to 1.
     describe_model lists each model's Sync switches."""
     _require_verified_firmware()
+    _require_models()
     pos = _resolve_slot(slot)
     scene = _current_scene()
     idx, body, plain = _current_patch_raw()
@@ -1088,6 +1135,7 @@ def list_models(module: str | None = None, search: str | None = None) -> list[st
     search also matches the original gear a model is based on (e.g. OCD, Tube Screamer), not only the model name.
     Each knob is shown as "name min~max (default)", plus " option" for list/switch knobs. Check the range
     before sending a value; units are not in the data, so judge scale from the default."""
+    _require_models()
     needle = _plain(search) if search else ""
     rows = []
     for m in _db["models"]:

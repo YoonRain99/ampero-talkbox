@@ -117,7 +117,7 @@ scene is active.
   target slot did not get the value, the tool reports an error. Nothing is saved at that point; selecting the same
   patch again discards the edit.
 - **Snapshot before the first edit.** The first time a patch is edited in a session (`set_param`, `set_model`,
-  `set_slot`, `set_patch_volume`, `quick_access`), its current state is saved to `ampero/backups/auto/` as a
+  `set_slot`, `set_patch_volume`, `quick_access`), its current state is saved to `backups/auto/` in the data folder (`ampero`, or `AMPERO_HOME`) as a
   `.snap.json` and a `.prst` file. Use `snapshot_patch` before editing on the pedal or in the editor by hand.
   Snapshots are never deleted automatically.
 - **Where `save_patch` can save.** Into the current patch, only when a snapshot of it exists. Into another slot,
@@ -161,7 +161,38 @@ Backups go to `chocolate/backups/` (outside the repository). Protocol and memory
 
 ## Install
 
-You need Windows, Python 3.11 or newer, and the official Hotone Ampero II editor (the tools read its model list).
+### As a Claude Code plugin
+
+You need Windows, the official Hotone Ampero II editor (the tools read its model list) and Claude Code 2.1.275 or
+newer.
+
+1. Install [uv](https://docs.astral.sh/uv/) once. It fetches a suitable Python and the server's packages:
+
+   ```
+   winget install --id astral-sh.uv -e
+   ```
+
+   Then close the terminal app and open it again, so that Claude Code starts with the new `PATH`.
+
+2. In Claude Code, install the plugin:
+
+   ```
+   /plugin install ampero-talkbox --marketplace YoonRain99/ampero-talkbox
+   ```
+
+   Claude Code asks for three settings: a data folder, the pedal firmware (writes open only for `2.5.0`) and the
+   pedal's USB MIDI channel. Backups, the error log, `rig.md` and `models.json` go to the data folder, so pick one
+   outside the plugin, for example under Documents. If the install summary says `Run /reload-plugins to apply`, run
+   it. No restart is needed.
+
+3. The first start takes a little longer: uv installs the packages, and the server builds `models.json` in the data
+   folder from the editor's data. `status` shows the data folder and whether `models.json` loaded.
+
+### By hand
+
+You need Windows, Python 3.11 or 3.12 (python-rtmidi has no Windows wheels for newer versions yet), and the official
+Hotone Ampero II editor (the tools read its model list). By default the server keeps backups, the error log, `rig.md`
+and `models.json` in the `ampero` folder; set `AMPERO_HOME` to use another folder.
 
 1. Create a virtual environment in the repository folder and install the packages:
 

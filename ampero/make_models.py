@@ -11,6 +11,8 @@ import os
 import re
 import sys
 
+import paths
+
 DATA_DIR = r"C:\Program Files\Hotone\Ampero II\data\flutter_assets\assets\data"
 
 
@@ -22,7 +24,7 @@ def _version(path: str) -> tuple:
 def _latest() -> str:
     files = [f for f in glob.glob(os.path.join(DATA_DIR, "v*_alg_data.json")) if _version(f)]
     if not files:
-        sys.exit(f"Nenhum v*_alg_data.json em {DATA_DIR}")
+        raise FileNotFoundError(f"No v*_alg_data.json found in {DATA_DIR}; the official Ampero II editor must be installed.")
     return max(files, key=_version)
 
 
@@ -53,27 +55,38 @@ def _based_on(desc: str, text: str):
     return None
 
 
-for _stream in (sys.stdout, sys.stderr):  # cp949 pipe/file: avoid UnicodeEncodeError
-    if hasattr(_stream, "reconfigure"):
-        _stream.reconfigure(errors="replace")
+def build(src: str | None = None, dst: str | None = None) -> dict:
+    """Write models.json from the editor data; return module count, model count and path."""
+    src = src or _latest()
+    dst = dst or os.path.join(paths.HOME, "models.json")
+    cat = json.load(open(src, encoding="utf-8"))["PluginProperties"]["Modules"]["Catalog"]
+    modules, models = [], []
+    for c in cat:
+        mi = int(c["Index"])
+        modules.append({"index": mi, "name": c["Name"]})
+        for a in c.get("Alg", []):
+            ws = a.get("Widget", [])
+            ws = [ws] if isinstance(ws, dict) else ws
+            desc = (a.get("desInforEN") or "").strip()
+            text = a.get("descriptionEN") or ""
+            models.append({
+                "module": mi, "name": a["Name"], "code": int(a["Code"]), "classify": a.get("classify", ""),
+                "desc": desc, "description": text, "based_on": _based_on(desc, text),
+                "params": [_param(w) for w in ws if isinstance(w, dict)],
+            })
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump({"source": f"Ampero II editor, {os.path.basename(src)}", "modules": modules, "models": models},
+                  f, ensure_ascii=False)
+    return {"modules": len(modules), "models": len(models), "path": dst}
 
-src = sys.argv[1] if len(sys.argv) > 1 else _latest()
-dst = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.json")
-cat = json.load(open(src, encoding="utf-8"))["PluginProperties"]["Modules"]["Catalog"]
-modules, models = [], []
-for c in cat:
-    mi = int(c["Index"])
-    modules.append({"index": mi, "name": c["Name"]})
-    for a in c.get("Alg", []):
-        ws = a.get("Widget", [])
-        ws = [ws] if isinstance(ws, dict) else ws
-        desc = (a.get("desInforEN") or "").strip()
-        text = a.get("descriptionEN") or ""
-        models.append({
-            "module": mi, "name": a["Name"], "code": int(a["Code"]), "classify": a.get("classify", ""),
-            "desc": desc, "description": text, "based_on": _based_on(desc, text),
-            "params": [_param(w) for w in ws if isinstance(w, dict)],
-        })
-json.dump({"source": f"Ampero II editor, {os.path.basename(src)}", "modules": modules, "models": models},
-          open(dst, "w", encoding="utf-8"), ensure_ascii=False)
-print(len(modules), "módulos", len(models), "modelos ->", dst)
+
+if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):  # cp949 pipe/file: avoid UnicodeEncodeError
+        if hasattr(_stream, "reconfigure"):
+            _stream.reconfigure(errors="replace")
+    try:
+        r = build(sys.argv[1] if len(sys.argv) > 1 else None)
+    except FileNotFoundError as e:
+        sys.exit(str(e))
+    print(r["modules"], "módulos", r["models"], "modelos ->", r["path"])

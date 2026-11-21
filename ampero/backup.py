@@ -22,11 +22,12 @@ import mido
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hotone  # noqa: E402
+import paths  # noqa: E402
 import lzo  # noqa: E402,F401
 
 FORMAT = "ampero-talkbox-backup"
 VERSION = 1
-DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "backups")
+DEFAULT_DIR = os.path.join(paths.HOME, "backups")
 PATCH_COUNT = 300
 PLAIN_LEN = 5072
 

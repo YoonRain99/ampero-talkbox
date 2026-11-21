@@ -1,0 +1,14 @@
+{
+  "name": "ampero-talkbox",
+  "description": "Hotone Ampero II Stomp용 비공식 Claude 플러그인. Hotone과 관계가 없습니다.",
+  "owner": {
+    "name": "YoonRain"
+  },
+  "plugins": [
+    {
+      "name": "ampero-talkbox",
+      "source": "./",
+      "description": "Hotone Ampero II Stomp 패치를 대화로 읽고 바꾸는 비공식 MCP 서버"
+    }
+  ]
+}

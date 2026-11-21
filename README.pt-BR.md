@@ -115,8 +115,38 @@ Os backups ficam em `chocolate/backups/` (fora do repositório). Protocolo e map
 
 ## Instalação
 
-Você precisa de Windows, Python 3.11 ou mais novo e do editor oficial da Hotone para o Ampero II (as ferramentas leem
-a lista de modelos dele).
+### Como plugin do Claude Code
+
+Você precisa de Windows, do editor oficial da Hotone para o Ampero II (as ferramentas leem a lista de modelos dele) e
+do Claude Code 2.1.275 ou mais novo.
+
+1. Instale o [uv](https://docs.astral.sh/uv/) uma vez. Ele busca um Python adequado e os pacotes do servidor:
+
+   ```
+   winget install --id astral-sh.uv -e
+   ```
+
+   Depois feche o terminal e abra de novo, para o Claude Code começar com o novo `PATH`.
+
+2. No Claude Code, instale o plugin:
+
+   ```
+   /plugin install ampero-talkbox --marketplace YoonRain99/ampero-talkbox
+   ```
+
+   O Claude Code pede três configurações: uma pasta de dados, o firmware da pedaleira (as escritas só abrem com
+   `2.5.0`) e o canal MIDI USB da pedaleira. Backups, log de erros, `rig.md` e `models.json` ficam na pasta de dados,
+   então escolha uma pasta fora do plugin, por exemplo em Documentos. Se o resumo da instalação disser
+   `Run /reload-plugins to apply`, rode esse comando. Não precisa reiniciar.
+
+3. A primeira partida demora um pouco mais: o uv instala os pacotes e o servidor gera o `models.json` na pasta de
+   dados a partir dos dados do editor. O `status` mostra a pasta de dados e se o `models.json` carregou.
+
+### À mão
+
+Você precisa de Windows, Python 3.11 ou 3.12 (o python-rtmidi ainda não tem pacotes Windows para versões mais novas)
+e do editor oficial da Hotone para o Ampero II (as ferramentas leem a lista de modelos dele). Por padrão o servidor
+guarda backups, log de erros, `rig.md` e `models.json` na pasta `ampero`; defina `AMPERO_HOME` para usar outra pasta.
 
 1. Crie um ambiente virtual na pasta do repositório e instale os pacotes:
 

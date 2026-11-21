@@ -1,0 +1,45 @@
+{
+  "name": "ampero-talkbox",
+  "displayName": "Ampero Talkbox",
+  "version": "0.1.0",
+  "description": "Hotone Ampero II Stomp 패치를 대화로 읽고 바꾸는 비공식 MCP 서버. Hotone과 관계가 없습니다.",
+  "author": {
+    "name": "YoonRain"
+  },
+  "repository": "https://github.com/YoonRain99/ampero-talkbox",
+  "license": "GPL-3.0",
+  "keywords": ["hotone", "ampero", "guitar", "midi"],
+  "mcpServers": {
+    "ampero": {
+      "command": "uv",
+      "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/ampero/ampero_mcp.py"],
+      "env": {
+        "AMPERO_HOME": "${user_config.data_dir}",
+        "AMPERO_FIRMWARE": "${user_config.firmware}",
+        "AMPERO_CHANNEL": "${user_config.midi_channel}"
+      }
+    }
+  },
+  "userConfig": {
+    "data_dir": {
+      "type": "directory",
+      "title": "백업 폴더",
+      "description": "패치 백업, 오류 로그, 장비 메모(rig.md), 모델 목록(models.json)을 둘 폴더예요. 플러그인을 지우거나 업데이트해도 남는 곳(예: 문서 폴더 아래)으로 고르세요.",
+      "required": true
+    },
+    "firmware": {
+      "type": "string",
+      "title": "페달 펌웨어",
+      "description": "2.5.0일 때만 노브·모델·씬·저장 같은 쓰기 기능이 열려요. 다른 버전이거나 모르면 읽기만 해요.",
+      "options": ["2.5.0", "다른 버전 또는 모름"],
+      "default": "다른 버전 또는 모름"
+    },
+    "midi_channel": {
+      "type": "string",
+      "title": "USB MIDI 채널",
+      "description": "페달의 GLOBAL > MIDI > Input Channel (USB) 값이에요. MIDI IN SOURCE는 USB Only나 Mixed여야 해요.",
+      "options": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"],
+      "default": "5"
+    }
+  }
+}
