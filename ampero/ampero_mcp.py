@@ -1,6 +1,9 @@
 # /// script
 # requires-python = ">=3.11,<3.13"
 # dependencies = ["mcp>=2.3,<3", "mido>=1.3", "python-rtmidi>=1.5"]
+#
+# [tool.uv]
+# exclude-newer = "2026-11-25T00:00:00Z"
 # ///
 # Upper bound <3.13: python-rtmidi 1.5.8 ships Windows wheels only up to cp312.
 """MCP para controlar a pedaleira Hotone Ampero II Stomp via USB MIDI.

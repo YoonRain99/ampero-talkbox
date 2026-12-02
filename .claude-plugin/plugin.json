@@ -12,7 +12,7 @@
   "mcpServers": {
     "ampero": {
       "command": "uv",
-      "args": ["run", "--script", "${CLAUDE_PLUGIN_ROOT}/ampero/ampero_mcp.py"],
+      "args": ["run", "--locked", "--script", "${CLAUDE_PLUGIN_ROOT}/ampero/ampero_mcp.py"],
       "env": {
         "AMPERO_HOME": "${user_config.data_dir}",
         "AMPERO_FIRMWARE": "${user_config.firmware}",
