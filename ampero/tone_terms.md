@@ -17,6 +17,7 @@
 | 표현 | 지금 상태 | 먼저 건드릴 곳 | 확인 질문 | 근거 |
 |---|---|---|---|---|
 | 먹먹하다, 답답하다, 갑갑하다 | 고역이나 상위 중역이 적다 (muffled). 게인이 많아 뭉쳤을 수도 있다 | 앰프 Treble·Presence, CAB Hi Cut. 안 되면 Gain | 고음이 막혔나요, 음이 뭉쳤나요 | 아카라이브·디시 글(원인이 서로 다름), Bartlett(muffled), 제작자 실사용(2026-11-17, 갑갑하다는 Hi Cut 7000·Low Cut 100에서 나옴, 11-20 확인) |
+| 다크하다, 어둡다 | 고역이 적다 (dark). 미들이 많아 뭉친 소리와는 다르다 | 앰프 Treble | 없음 | 제작자 실사용(2026-12-02, 스트랫으로 Black Twin Treble 35→50에서 "밝기는 괜찮아" 확인). 어둡다는 같은 뜻으로 본 추정 |
 | 텁텁하다 | 저중역이 많다 (muddy, boxy) | CAB Low Cut, EQ 250Hz·400Hz 부근 | 먹먹하다와 같은 뜻인가요 | Bartlett(muddy 200-350Hz, boxy 250-600Hz), 제작자 실사용(2026-11-16) |
 | 벙벙하다, 붕붕거린다 | 저역이 많다 (boomy) | 앰프 Bass, EQ 125Hz 부근, CAB Low Cut | 없음 | 디시 글, Seymour Duncan, Bartlett(boomy 125Hz) |
 | 쨍하다, 쨍쨍하다 | 고역이 많다 (bright) | 앰프 Treble·Presence | 좋다는 뜻인가요, 과하다는 뜻인가요 | 아카라이브 글 |
